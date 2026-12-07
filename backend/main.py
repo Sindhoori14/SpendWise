@@ -46,7 +46,10 @@ try:
         TransactionCreate,
         TransactionUpdate,
         TransactionResponse,
-        SummaryResponse
+        SummaryResponse,
+        PaginatedTransactionsResponse,
+        DEFAULT_PAGE_LIMIT,
+        MAX_PAGE_LIMIT,
     )
     from backend import crud
 except ImportError:
@@ -56,7 +59,10 @@ except ImportError:
         TransactionCreate,
         TransactionUpdate,
         TransactionResponse,
-        SummaryResponse
+        SummaryResponse,
+        PaginatedTransactionsResponse,
+        DEFAULT_PAGE_LIMIT,
+        MAX_PAGE_LIMIT,
     )
     import crud
 
@@ -195,7 +201,7 @@ def list_transactions(
     category: Optional[str] = Query(None, description="Filter by category name"),
     start_date: Optional[str] = Query(None, description="Filter from date (inclusive, YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="Filter up to date (inclusive, YYYY-MM-DD)"),
-    limit: Optional[int] = Query(None, ge=1, le=500, description="Limit number of results"),
+    limit: Optional[int] = Query(None, ge=1, le=MAX_PAGE_LIMIT, description="Limit number of results"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     db: Session = Depends(get_db)
 ):
@@ -210,6 +216,31 @@ def list_transactions(
             end_date=end_date,
             limit=limit,
             offset=offset
+        )
+
+
+@app.get("/api/transactions/paginated", response_model=PaginatedTransactionsResponse, tags=["Transactions"])
+def list_transactions_paginated(
+    search: Optional[str] = Query(None, description="Search in title, category, description"),
+    type: Optional[Literal["income", "expense"]] = Query(None, description="Filter by type: 'income' or 'expense'"),
+    category: Optional[str] = Query(None, description="Filter by category name"),
+    start_date: Optional[str] = Query(None, description="Filter from date (inclusive, YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Filter up to date (inclusive, YYYY-MM-DD)"),
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT, description="Maximum records per page"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
+    db: Session = Depends(get_db),
+):
+    """Retrieve a paginated slice of transactions with total matching count and pagination metadata."""
+    with handle_db_errors("listing"):
+        return crud.get_transactions_paginated(
+            db=db,
+            search=search,
+            type=type,
+            category=category,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset,
         )
 
 
@@ -289,4 +320,5 @@ def get_summary(
 @app.get("/api/categories", response_model=List[str], tags=["Categories"])
 def get_categories(db: Session = Depends(get_db)):
     """Get list of standard and custom categories."""
-    return crud.get_categories(db=db)
+    with handle_db_errors("listing categories"):
+        return crud.get_categories(db=db)
