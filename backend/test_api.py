@@ -10,9 +10,9 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(
 
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 try:
     from backend import crud, main as main_module
@@ -708,6 +708,225 @@ def test_case_insensitive_category_grouping_and_listing():
         print("[PASS] Case-insensitive category canonicalization and summary/listing consistency verified")
 
 
+def _clear_all_transactions(client):
+    for tx in client.get("/api/transactions").json():
+        res = client.delete(f"/api/transactions/{tx['id']}")
+        assert res.status_code == 200
+
+
+def test_sql_summary_aggregation_empty_income_expense_and_mixed():
+    with isolated_test_client() as (client, _):
+        # 1. Empty database summary (no NULL values or ZeroDivisionError)
+        _clear_all_transactions(client)
+        empty_summary = client.get("/api/summary").json()
+        assert empty_summary == {
+            "total_income": 0.0,
+            "total_expenses": 0.0,
+            "balance": 0.0,
+            "transaction_count": 0,
+            "income_count": 0,
+            "expense_count": 0,
+            "category_breakdown": [],
+        }
+
+        # 2. Income-only dataset
+        for tx in [
+            {
+                "title": "Salary Credit",
+                "amount": 50000.25,
+                "type": "income",
+                "category": "Salary",
+                "date": "2026-10-01",
+            },
+            {
+                "title": "Shared Custom Income",
+                "amount": 10000.75,
+                "type": "income",
+                "category": "Side Hustle",
+                "date": "2026-10-02",
+            },
+        ]:
+            assert client.post("/api/transactions", json=tx).status_code == 201
+
+        income_only = client.get("/api/summary").json()
+        assert income_only == {
+            "total_income": 60001.0,
+            "total_expenses": 0.0,
+            "balance": 60001.0,
+            "transaction_count": 2,
+            "income_count": 2,
+            "expense_count": 0,
+            "category_breakdown": [],
+        }
+
+        # 3. Expense-only dataset
+        _clear_all_transactions(client)
+        for tx in [
+            {
+                "title": "Beta Spend",
+                "amount": 500.0,
+                "type": "expense",
+                "category": "Beta Cat",
+                "date": "2026-10-03",
+            },
+            {
+                "title": "Alpha Spend",
+                "amount": 500.0,
+                "type": "expense",
+                "category": "Alpha Cat",
+                "date": "2026-10-04",
+            },
+        ]:
+            assert client.post("/api/transactions", json=tx).status_code == 201
+
+        expense_only = client.get("/api/summary").json()
+        assert expense_only["total_income"] == 0.0
+        assert expense_only["total_expenses"] == 1000.0
+        assert expense_only["balance"] == -1000.0
+        assert expense_only["transaction_count"] == 2
+        assert expense_only["income_count"] == 0
+        assert expense_only["expense_count"] == 2
+        # Tie-breaker sorts alphabetically by category name
+        assert [item["category"] for item in expense_only["category_breakdown"]] == [
+            "Alpha Cat",
+            "Beta Cat",
+        ]
+        assert all(item["percentage"] == 50.0 for item in expense_only["category_breakdown"])
+
+        # 4. Mixed dataset: default canonicalization, custom first-seen casing, and income+expense overlap
+        _clear_all_transactions(client)
+        mixed_txs = [
+            {
+                "title": "Monthly Salary",
+                "amount": 10000.0,
+                "type": "income",
+                "category": "salary",
+                "date": "2026-10-01",
+            },
+            {
+                "title": "Consulting Inflow",
+                "amount": 2000.0,
+                "type": "income",
+                "category": "Consulting Lab",
+                "date": "2026-10-02",
+            },
+            {
+                "title": "Consulting Tooling",
+                "amount": 300.0,
+                "type": "expense",
+                "category": "consulting lab",
+                "date": "2026-10-03",
+            },
+            {
+                "title": "Lunch",
+                "amount": 400.0,
+                "type": "expense",
+                "category": "food & dining",
+                "date": "2026-10-04",
+            },
+            {
+                "title": "Dinner",
+                "amount": 600.0,
+                "type": "expense",
+                "category": "FOOD & DINING",
+                "date": "2026-10-05",
+            },
+            {
+                "title": "Tea",
+                "amount": 120.34,
+                "type": "expense",
+                "category": "Tea Bar",
+                "date": "2026-10-06",
+            },
+            {
+                "title": "Matcha",
+                "amount": 179.66,
+                "type": "expense",
+                "category": "tea bar",
+                "date": "2026-10-07",
+            },
+        ]
+        for tx in mixed_txs:
+            assert client.post("/api/transactions", json=tx).status_code == 201
+
+        mixed = client.get("/api/summary").json()
+        assert mixed["total_income"] == 12000.0
+        assert mixed["total_expenses"] == 1600.0
+        assert mixed["balance"] == 10400.0
+        assert mixed["transaction_count"] == 7
+        assert mixed["income_count"] == 2
+        assert mixed["expense_count"] == 5
+
+        assert mixed["category_breakdown"] == [
+            {
+                "category": "Food & Dining",
+                "amount": 1000.0,
+                "percentage": 62.5,
+                "count": 2,
+                "type": "expense",
+            },
+            {
+                "category": "Consulting Lab",
+                "amount": 300.0,
+                "percentage": 18.8,
+                "count": 1,
+                "type": "expense",
+            },
+            {
+                "category": "Tea Bar",
+                "amount": 300.0,
+                "percentage": 18.8,
+                "count": 2,
+                "type": "expense",
+            },
+        ]
+        print("[PASS] SQL summary aggregation (empty, income-only, expense-only, mixed) verified")
+
+
+def test_get_summary_does_not_hydrate_all_transactions():
+    with isolated_test_client() as (client, TestingSessionLocal):
+        # Add 30 more transactions across default and custom categories
+        for i in range(30):
+            res = client.post("/api/transactions", json={
+                "title": f"Bulk Expense {i}",
+                "amount": 100.0 + i,
+                "type": "expense" if i % 2 == 0 else "income",
+                "category": "Groceries" if i % 3 == 0 else f"Custom_{i % 4}",
+                "date": "2026-10-15",
+            })
+            assert res.status_code == 201
+
+        db = TestingSessionLocal()
+        hydrated_transactions = []
+        executed_sql = []
+
+        def on_loaded(session, instance, _ctx):
+            if isinstance(instance, Transaction):
+                hydrated_transactions.append(instance.id)
+
+        def on_before_cursor(_conn, _cursor, statement, _params, _context, _executemany):
+            executed_sql.append(statement)
+
+        event.listen(Session, "loaded_as_persistent", on_loaded)
+        event.listen(db.get_bind(), "before_cursor_execute", on_before_cursor)
+        try:
+            summary = crud.get_summary(db)
+        finally:
+            event.remove(Session, "loaded_as_persistent", on_loaded)
+            event.remove(db.get_bind(), "before_cursor_execute", on_before_cursor)
+            db.close()
+
+        assert summary["transaction_count"] == 37
+        # Zero full Transaction ORM objects hydrated into Python
+        assert hydrated_transactions == []
+        # SQL queries use aggregate functions instead of SELECT * FROM transactions
+        assert len(executed_sql) <= 3
+        assert any("sum(" in sql.lower() and "count(" in sql.lower() for sql in executed_sql)
+        assert any("group by" in sql.lower() for sql in executed_sql)
+        assert not any("transactions.title" in sql.lower() for sql in executed_sql)
+        print("[PASS] Verified get_summary() executes SQL aggregation without hydrating Transaction ORM rows")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -720,4 +939,6 @@ if __name__ == "__main__":
     test_transaction_type_query_validation()
     test_search_and_category_like_wildcard_escaping()
     test_case_insensitive_category_grouping_and_listing()
+    test_sql_summary_aggregation_empty_income_expense_and_mixed()
+    test_get_summary_does_not_hydrate_all_transactions()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
