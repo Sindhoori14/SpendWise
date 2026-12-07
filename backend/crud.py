@@ -5,10 +5,20 @@ from typing import Optional, List, Dict, Any, Tuple
 
 try:
     from backend.models import Transaction
-    from backend.schemas import TransactionCreate, TransactionUpdate, validate_and_round_amount
+    from backend.schemas import (
+        TransactionCreate,
+        TransactionUpdate,
+        validate_and_round_amount,
+        validate_date_range,
+    )
 except ImportError:
     from models import Transaction
-    from schemas import TransactionCreate, TransactionUpdate, validate_and_round_amount
+    from schemas import (
+        TransactionCreate,
+        TransactionUpdate,
+        validate_and_round_amount,
+        validate_date_range,
+    )
 
 
 DEFAULT_CATEGORIES = [
@@ -60,14 +70,34 @@ def _resolve_category_label(
     return key, custom_labels[key]
 
 
+def _apply_date_range_filters(
+    query,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+):
+    """Apply inclusive YYYY-MM-DD start_date and end_date filters to a SQLAlchemy query."""
+    if start_date is not None:
+        query = query.filter(Transaction.date >= start_date)
+    if end_date is not None:
+        query = query.filter(Transaction.date <= end_date)
+    return query
+
+
 def get_transactions(
     db: Session,
     search: Optional[str] = None,
     type: Optional[str] = None,
     category: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     limit: Optional[int] = None,
     offset: int = 0
 ) -> List[Transaction]:
+    if type is not None and type not in VALID_TRANSACTION_TYPES:
+        raise ValueError("Transaction type filter must be 'income' or 'expense'")
+
+    clean_start, clean_end = validate_date_range(start_date, end_date)
+
     query = db.query(Transaction)
 
     cleaned_search = search.strip() if search else ""
@@ -83,8 +113,6 @@ def get_transactions(
         )
 
     if type is not None:
-        if type not in VALID_TRANSACTION_TYPES:
-            raise ValueError("Transaction type filter must be 'income' or 'expense'")
         query = query.filter(Transaction.type == type)
 
     cleaned_category = category.strip() if category else ""
@@ -92,6 +120,7 @@ def get_transactions(
         escaped_category = _escape_like_pattern(cleaned_category)
         query = query.filter(Transaction.category.ilike(escaped_category, escape="\\"))
 
+    query = _apply_date_range_filters(query, clean_start, clean_end)
     query = query.order_by(desc(Transaction.date), desc(Transaction.id))
 
     if limit is not None:
@@ -162,8 +191,14 @@ def delete_transaction(db: Session, transaction_id: int) -> bool:
     return True
 
 
-def get_summary(db: Session) -> Dict[str, Any]:
-    totals_row = db.query(
+def get_summary(
+    db: Session,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    clean_start, clean_end = validate_date_range(start_date, end_date)
+
+    totals_query = db.query(
         func.coalesce(
             func.sum(case((Transaction.type == "income", Transaction.amount), else_=0.0)),
             0.0,
@@ -181,7 +216,8 @@ def get_summary(db: Session) -> Dict[str, Any]:
             func.sum(case((Transaction.type == "expense", 1), else_=0)),
             0,
         ).label("expense_count"),
-    ).one()
+    )
+    totals_row = _apply_date_range_filters(totals_query, clean_start, clean_end).one()
 
     total_income = round(float(totals_row.total_income), 2)
     total_expenses = round(float(totals_row.total_expenses), 2)
@@ -193,13 +229,13 @@ def get_summary(db: Session) -> Dict[str, Any]:
     category_breakdown: List[Dict[str, Any]] = []
     if expense_count > 0:
         normalized_category_expr = func.lower(func.trim(Transaction.category))
+        expense_groups_query = db.query(
+            normalized_category_expr.label("cat_key"),
+            func.sum(Transaction.amount).label("amount"),
+            func.count(Transaction.id).label("count"),
+        ).filter(Transaction.type == "expense")
         expense_groups = (
-            db.query(
-                normalized_category_expr.label("cat_key"),
-                func.sum(Transaction.amount).label("amount"),
-                func.count(Transaction.id).label("count"),
-            )
-            .filter(Transaction.type == "expense")
+            _apply_date_range_filters(expense_groups_query, clean_start, clean_end)
             .group_by(normalized_category_expr)
             .all()
         )
@@ -211,9 +247,11 @@ def get_summary(db: Session) -> Dict[str, Any]:
         ]
         custom_labels: Dict[str, str] = {}
         if custom_keys:
+            min_id_query = db.query(func.min(Transaction.id).label("min_id")).filter(
+                normalized_category_expr.in_(custom_keys)
+            )
             min_id_subq = (
-                db.query(func.min(Transaction.id).label("min_id"))
-                .filter(normalized_category_expr.in_(custom_keys))
+                _apply_date_range_filters(min_id_query, clean_start, clean_end)
                 .group_by(normalized_category_expr)
                 .subquery()
             )

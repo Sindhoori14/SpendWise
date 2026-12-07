@@ -193,19 +193,24 @@ def list_transactions(
     search: Optional[str] = Query(None, description="Search in title, category, description"),
     type: Optional[Literal["income", "expense"]] = Query(None, description="Filter by type: 'income' or 'expense'"),
     category: Optional[str] = Query(None, description="Filter by category name"),
+    start_date: Optional[str] = Query(None, description="Filter from date (inclusive, YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Filter up to date (inclusive, YYYY-MM-DD)"),
     limit: Optional[int] = Query(None, ge=1, le=500, description="Limit number of results"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     db: Session = Depends(get_db)
 ):
     """Retrieve transactions with search and filter support."""
-    return crud.get_transactions(
-        db=db,
-        search=search,
-        type=type,
-        category=category,
-        limit=limit,
-        offset=offset
-    )
+    with handle_db_errors("listing"):
+        return crud.get_transactions(
+            db=db,
+            search=search,
+            type=type,
+            category=category,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset
+        )
 
 
 @app.post("/api/transactions", response_model=TransactionResponse, status_code=status.HTTP_201_CREATED, tags=["Transactions"])
@@ -271,9 +276,14 @@ def delete_transaction(
 
 
 @app.get("/api/summary", response_model=SummaryResponse, tags=["Dashboard"])
-def get_summary(db: Session = Depends(get_db)):
+def get_summary(
+    start_date: Optional[str] = Query(None, description="Filter from date (inclusive, YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Filter up to date (inclusive, YYYY-MM-DD)"),
+    db: Session = Depends(get_db)
+):
     """Get dashboard summary metrics: total income, total expenses, balance, and category spending breakdown."""
-    return crud.get_summary(db=db)
+    with handle_db_errors("summarizing"):
+        return crud.get_summary(db=db, start_date=start_date, end_date=end_date)
 
 
 @app.get("/api/categories", response_model=List[str], tags=["Categories"])
