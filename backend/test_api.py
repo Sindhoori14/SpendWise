@@ -1,30 +1,90 @@
-import sys
+from contextlib import contextmanager
+import json
 import os
+import sys
+import tempfile
 
 # Ensure backend and root paths are available
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 
 from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import sessionmaker
 
 try:
-    from backend.main import app
+    from backend import crud, main as main_module
+    from backend.database import Base, get_db as orig_get_db
+    from backend.models import Transaction
+    from backend.schemas import MAX_TRANSACTION_AMOUNT, TransactionCreate, TransactionUpdate
 except ImportError:
-    from main import app
+    import crud
+    import main as main_module
+    from database import Base, get_db as orig_get_db
+    from models import Transaction
+    from schemas import MAX_TRANSACTION_AMOUNT, TransactionCreate, TransactionUpdate
+
+
+def _assert_valid_422_json(res, label):
+    assert res.status_code == 422, f"Expected 422 for {label}, got {res.status_code}: {res.text}"
+    payload = res.json()
+    assert "detail" in payload
+    # Ensure strict JSON compliance (no NaN/Inf or unserializable Python objects)
+    json.dumps(payload, allow_nan=False)
+
+
+@contextmanager
+def isolated_test_client():
+    """Run FastAPI TestClient against a temporary SQLite DB without touching spendwise.db."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = os.path.join(tmpdir, "test_spendwise.db")
+        test_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+        def override_get_db():
+            db = TestingSessionLocal()
+            try:
+                yield db
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.close()
+
+        saved_engine = main_module.engine
+        saved_get_db = main_module.get_db
+        main_module.engine = test_engine
+        main_module.get_db = override_get_db
+        main_module.app.dependency_overrides[orig_get_db] = override_get_db
+
+        try:
+            Base.metadata.create_all(bind=test_engine)
+            with TestClient(main_module.app) as client:
+                yield client, TestingSessionLocal
+        finally:
+            main_module.app.dependency_overrides.clear()
+            main_module.engine = saved_engine
+            main_module.get_db = saved_get_db
+            test_engine.dispose()
 
 
 def test_api():
-    with TestClient(app) as client:
+    with isolated_test_client() as (client, _):
         # 1. Health check
         res = client.get("/api/health")
         assert res.status_code == 200, f"Health check failed: {res.text}"
-        print("✓ Health check passed:", res.json())
+        print("[PASS] Health check:", res.json())
 
         # 2. Get summary
         res = client.get("/api/summary")
         assert res.status_code == 200, f"Summary failed: {res.text}"
         summary = res.json()
-        print("✓ Summary loaded:", summary)
+        print("[PASS] Summary loaded:", summary)
         assert summary["total_income"] > 0
         assert summary["total_expenses"] > 0
         assert "category_breakdown" in summary
@@ -33,18 +93,18 @@ def test_api():
         res = client.get("/api/transactions")
         assert res.status_code == 200
         txs = res.json()
-        print(f"✓ Found {len(txs)} transactions")
+        print(f"[PASS] Found {len(txs)} transactions")
 
         # 4. Search and filter
         res = client.get("/api/transactions?type=expense")
         assert res.status_code == 200
         assert all(t["type"] == "expense" for t in res.json())
-        print(f"✓ Filter by expense passed: {len(res.json())} items")
+        print(f"[PASS] Filter by expense: {len(res.json())} items")
 
         res = client.get("/api/transactions?search=groceries")
         assert res.status_code == 200
         assert len(res.json()) >= 1
-        print("✓ Search passed")
+        print("[PASS] Search")
 
         # 5. Create transaction
         new_tx = {
@@ -59,7 +119,7 @@ def test_api():
         assert res.status_code == 201, f"Create failed: {res.text}"
         created = res.json()
         created_id = created["id"]
-        print("✓ Created transaction ID:", created_id)
+        print("[PASS] Created transaction ID:", created_id)
 
         # 6. Update transaction
         update_tx = {
@@ -71,17 +131,17 @@ def test_api():
         updated = res.json()
         assert updated["title"] == "Books and Tech Supplies"
         assert updated["amount"] == 550.00
-        print("✓ Updated transaction:", updated["title"])
+        print("[PASS] Updated transaction:", updated["title"])
 
         # 7. Delete transaction
         res = client.delete(f"/api/transactions/{created_id}")
         assert res.status_code == 200, f"Delete failed: {res.text}"
-        print("✓ Deleted transaction ID:", created_id)
+        print("[PASS] Deleted transaction ID:", created_id)
 
         # 8. Verify deleted
         res = client.get(f"/api/transactions/{created_id}")
         assert res.status_code == 404
-        print("✓ Verified 404 for deleted transaction")
+        print("[PASS] Verified 404 for deleted transaction")
 
         # 9. Test validation failure on creation (negative amount)
         res = client.post("/api/transactions", json={
@@ -91,11 +151,10 @@ def test_api():
             "category": "Food & Dining",
             "date": "2026-10-10"
         })
-        assert res.status_code == 422, "Negative amount on create should fail with 422"
-        print("✓ Validation failed as expected for negative amount on create")
+        _assert_valid_422_json(res, "negative amount on create")
+        print("[PASS] Validation failed as expected for negative amount on create")
 
         # 10. Test validation failure on update with explicitly null required fields
-        # Create a temporary item to update
         res = client.post("/api/transactions", json={
             "title": "Temporary Item for Update Test",
             "amount": 100.0,
@@ -117,14 +176,358 @@ def test_api():
             {"date": "not-a-date"},
         ]:
             res = client.put(f"/api/transactions/{temp_id}", json=invalid_patch)
-            assert res.status_code == 422, f"Expected 422 for invalid patch {invalid_patch}, got {res.status_code}"
-        print("✓ Validation failed as expected for null/invalid values in update")
+            _assert_valid_422_json(res, f"invalid patch {invalid_patch}")
+        print("[PASS] Validation failed as expected for null/invalid values in update")
 
-        # Clean up temporary item
         client.delete(f"/api/transactions/{temp_id}")
 
-    print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY! 🎉")
+
+def test_amount_rounding_and_sub_paisa_rejection():
+    with isolated_test_client() as (client, _):
+        initial_count = len(client.get("/api/transactions").json())
+
+        # Sub-paisa and non-positive amounts must be rejected before DB persistence
+        for bad_amount in [0.001, 0.004, 0.005, 0.009, 0, 0.0, -0.01, True]:
+            res = client.post("/api/transactions", json={
+                "title": "Sub-paisa Probe",
+                "amount": bad_amount,
+                "type": "expense",
+                "category": "Other",
+                "date": "2026-10-15",
+            })
+            _assert_valid_422_json(res, f"POST amount={bad_amount!r}")
+
+        # GET /api/transactions must remain healthy and unpolluted
+        list_res = client.get("/api/transactions")
+        assert list_res.status_code == 200
+        assert len(list_res.json()) == initial_count
+
+        # Authoritative ROUND_HALF_UP decimal edge cases on POST
+        rounding_cases = [
+            (1.005, 1.01),
+            (2.675, 2.68),
+            (1.004, 1.0),
+            (9.999, 10.0),
+            (12.345, 12.35),
+            (0.01, 0.01),
+        ]
+        created_ids = []
+        for raw_amount, expected_amount in rounding_cases:
+            create_res = client.post("/api/transactions", json={
+                "title": f"Rounding {raw_amount}",
+                "amount": raw_amount,
+                "type": "expense",
+                "category": "Other",
+                "date": "2026-10-15",
+            })
+            assert create_res.status_code == 201, create_res.text
+            created = create_res.json()
+            assert created["amount"] == expected_amount, (
+                f"Expected {raw_amount} -> {expected_amount}, got {created['amount']}"
+            )
+            created_ids.append(created["id"])
+
+        tx_id = created_ids[0]
+        # Invalid amounts on PUT must also fail with 422 without altering stored value
+        for bad_amount in [0.001, 0.004, 0.009, 0, True]:
+            put_res = client.put(f"/api/transactions/{tx_id}", json={"amount": bad_amount})
+            _assert_valid_422_json(put_res, f"PUT amount={bad_amount!r}")
+
+        get_res = client.get(f"/api/transactions/{tx_id}")
+        assert get_res.status_code == 200
+        assert get_res.json()["amount"] == 1.01
+
+        # Authoritative ROUND_HALF_UP rounding on PUT
+        for raw_amount, expected_amount in [(1.005, 1.01), (2.675, 2.68), (45.678, 45.68)]:
+            put_ok = client.put(f"/api/transactions/{tx_id}", json={"amount": raw_amount})
+            assert put_ok.status_code == 200, put_ok.text
+            assert put_ok.json()["amount"] == expected_amount
+        print("[PASS] Authoritative Decimal ROUND_HALF_UP and sub-paisa rejection tests passed")
+
+
+def test_non_finite_and_excessively_large_amounts():
+    with isolated_test_client() as (client, _):
+        # Raw JSON non-finite literals on POST
+        for literal in ["NaN", "Infinity", "-Infinity"]:
+            raw_body = (
+                f'{{"title":"NonFinite","amount":{literal},'
+                f'"type":"expense","category":"Other","date":"2026-10-15"}}'
+            ).encode("utf-8")
+            res = client.post(
+                "/api/transactions",
+                content=raw_body,
+                headers={"Content-Type": "application/json"},
+            )
+            _assert_valid_422_json(res, f"POST raw literal {literal}")
+
+        # Stringified non-finite values and boolean on POST
+        for bad_val in ["NaN", "Infinity", "-Infinity", True]:
+            res = client.post("/api/transactions", json={
+                "title": "Invalid Scalar",
+                "amount": bad_val,
+                "type": "expense",
+                "category": "Other",
+                "date": "2026-10-15",
+            })
+            _assert_valid_422_json(res, f"POST amount={bad_val!r}")
+
+        # Excessively large amounts on POST
+        for huge_amount in [1e308, 1e13, MAX_TRANSACTION_AMOUNT + 0.01]:
+            res = client.post("/api/transactions", json={
+                "title": "Excessive Amount",
+                "amount": huge_amount,
+                "type": "expense",
+                "category": "Other",
+                "date": "2026-10-15",
+            })
+            _assert_valid_422_json(res, f"POST huge_amount={huge_amount}")
+
+        # Valid boundary values: min (0.01) and max (1_000_000_000_000.0)
+        res_min = client.post("/api/transactions", json={
+            "title": "Min Boundary",
+            "amount": 0.01,
+            "type": "expense",
+            "category": "Other",
+            "date": "2026-10-15",
+        })
+        assert res_min.status_code == 201, res_min.text
+        min_id = res_min.json()["id"]
+
+        res_max = client.post("/api/transactions", json={
+            "title": "Max Boundary",
+            "amount": MAX_TRANSACTION_AMOUNT,
+            "type": "income",
+            "category": "Investment",
+            "date": "2026-10-15",
+        })
+        assert res_max.status_code == 201, res_max.text
+
+        # Excessively large, boolean, and non-finite on PUT
+        for bad_payload in [
+            {"amount": 1e308},
+            {"amount": 1e13},
+            {"amount": MAX_TRANSACTION_AMOUNT + 0.01},
+            {"amount": True},
+            {"amount": "NaN"},
+            {"amount": "Infinity"},
+            {"amount": "-Infinity"},
+        ]:
+            put_res = client.put(f"/api/transactions/{min_id}", json=bad_payload)
+            _assert_valid_422_json(put_res, f"PUT {bad_payload!r}")
+
+        for literal in ["NaN", "Infinity", "-Infinity"]:
+            put_raw = client.put(
+                f"/api/transactions/{min_id}",
+                content=f'{{"amount": {literal}}}'.encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            _assert_valid_422_json(put_raw, f"PUT raw literal {literal}")
+
+        # Summary must still serialize cleanly
+        sum_res = client.get("/api/summary")
+        assert sum_res.status_code == 200
+        print("[PASS] Non-finite, boolean, and excessively large amount tests passed")
+
+
+def test_partial_update_behavior():
+    with isolated_test_client() as (client, _):
+        create_res = client.post("/api/transactions", json={
+            "title": "Initial Title",
+            "amount": 125.50,
+            "type": "expense",
+            "category": "Groceries",
+            "date": "2026-10-10",
+            "description": "Initial note",
+        })
+        assert create_res.status_code == 201, create_res.text
+        tx = create_res.json()
+        tx_id = tx["id"]
+
+        # Update only title
+        r1 = client.put(f"/api/transactions/{tx_id}", json={"title": "Renamed Title"})
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["title"] == "Renamed Title"
+        assert d1["amount"] == 125.50
+        assert d1["category"] == "Groceries"
+        assert d1["date"] == "2026-10-10"
+        assert d1["description"] == "Initial note"
+
+        # Update only category
+        r2 = client.put(f"/api/transactions/{tx_id}", json={"category": "Food & Dining"})
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["title"] == "Renamed Title"
+        assert d2["category"] == "Food & Dining"
+        assert d2["amount"] == 125.50
+
+        # Update only date
+        r3 = client.put(f"/api/transactions/{tx_id}", json={"date": "2026-10-18"})
+        assert r3.status_code == 200
+        d3 = r3.json()
+        assert d3["date"] == "2026-10-18"
+        assert d3["category"] == "Food & Dining"
+
+        # Update only description, then clear description via whitespace
+        r4 = client.put(f"/api/transactions/{tx_id}", json={"description": "Updated memo"})
+        assert r4.status_code == 200
+        assert r4.json()["description"] == "Updated memo"
+
+        r5 = client.put(f"/api/transactions/{tx_id}", json={"description": "   "})
+        assert r5.status_code == 200
+        d5 = r5.json()
+        assert d5["description"] is None
+        assert d5["title"] == "Renamed Title"
+        assert d5["amount"] == 125.50
+        assert d5["date"] == "2026-10-18"
+
+        # Invalid amounts in PUT must be rejected with 422 without modifying record
+        for invalid_amount in [0.001, 0.005, 0, -25.0, True, 1e13, 1e308]:
+            bad_put = client.put(f"/api/transactions/{tx_id}", json={"amount": invalid_amount})
+            _assert_valid_422_json(bad_put, f"partial PUT invalid amount={invalid_amount!r}")
+
+        verify = client.get(f"/api/transactions/{tx_id}")
+        assert verify.status_code == 200
+        assert verify.json()["amount"] == 125.50
+        print("[PASS] Partial update and invalid PUT rejection tests passed")
+
+
+def test_database_level_constraints():
+    with isolated_test_client() as (_, TestingSessionLocal):
+        db = TestingSessionLocal()
+        try:
+            # Zero amount violates CHECK (amount > 0)
+            db.add(Transaction(
+                title="DB Zero",
+                amount=0.0,
+                type="expense",
+                category="Other",
+                date="2026-10-15",
+            ))
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+
+            # Negative amount violates CHECK (amount > 0)
+            db.add(Transaction(
+                title="DB Negative",
+                amount=-10.0,
+                type="expense",
+                category="Other",
+                date="2026-10-15",
+            ))
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+
+            # Excessive amount violates CHECK (amount <= MAX_TRANSACTION_AMOUNT)
+            db.add(Transaction(
+                title="DB Above Max",
+                amount=MAX_TRANSACTION_AMOUNT + 1.0,
+                type="expense",
+                category="Other",
+                date="2026-10-15",
+            ))
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+
+            # Exact max boundary succeeds at DB level
+            db.add(Transaction(
+                title="DB Exact Max",
+                amount=MAX_TRANSACTION_AMOUNT,
+                type="income",
+                category="Investment",
+                date="2026-10-15",
+            ))
+            db.commit()
+
+            # Invalid type violates CHECK (type IN ('income', 'expense'))
+            db.add(Transaction(
+                title="DB Invalid Type",
+                amount=50.0,
+                type="transfer",
+                category="Other",
+                date="2026-10-15",
+            ))
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+            print("[PASS] Database-level CHECK constraints (min, max, type) verified")
+        finally:
+            db.close()
+
+
+def test_crud_rollback_on_database_error():
+    with isolated_test_client() as (_, TestingSessionLocal):
+        db = TestingSessionLocal()
+        try:
+            created = crud.create_transaction(
+                db,
+                TransactionCreate(
+                    title="Rollback Test",
+                    amount=100.0,
+                    type="expense",
+                    category="Other",
+                    date="2026-10-15",
+                ),
+            )
+
+            orig_commit = db.commit
+            rollback_calls = 0
+            orig_rollback = db.rollback
+
+            def failing_commit():
+                raise SQLAlchemyError("simulated commit failure")
+
+            def tracked_rollback():
+                nonlocal rollback_calls
+                rollback_calls += 1
+                return orig_rollback()
+
+            db.commit = failing_commit
+            db.rollback = tracked_rollback
+
+            with pytest.raises(SQLAlchemyError):
+                crud.create_transaction(
+                    db,
+                    TransactionCreate(
+                        title="Should Rollback",
+                        amount=25.0,
+                        type="expense",
+                        category="Other",
+                        date="2026-10-15",
+                    ),
+                )
+            with pytest.raises(SQLAlchemyError):
+                crud.update_transaction(
+                    db,
+                    created.id,
+                    TransactionUpdate(title="Should Rollback Update"),
+                )
+            with pytest.raises(SQLAlchemyError):
+                crud.delete_transaction(db, created.id)
+
+            assert rollback_calls == 3
+
+            # Restore commit and verify session remains usable and data untouched
+            db.commit = orig_commit
+            db.rollback = orig_rollback
+            fetched = crud.get_transaction(db, created.id)
+            assert fetched is not None
+            assert fetched.title == "Rollback Test"
+            print("[PASS] CRUD rollback behavior verified")
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     test_api()
+    test_amount_rounding_and_sub_paisa_rejection()
+    test_non_finite_and_excessively_large_amounts()
+    test_partial_update_behavior()
+    test_database_level_constraints()
+    test_crud_rollback_on_database_error()
+    print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
