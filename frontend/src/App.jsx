@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Header from './components/Header';
 import SummaryCards from './components/SummaryCards';
 import CategoryChart from './components/CategoryChart';
@@ -207,7 +207,6 @@ export default function App() {
                 setSelectedCategory={setSelectedCategory}
                 categories={categories}
                 onResetFilters={handleResetFilters}
-                totalCount={transactions.length}
               />
 
               <TransactionList

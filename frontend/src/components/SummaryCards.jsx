@@ -1,4 +1,3 @@
-import React from 'react';
 import { TrendingUp, TrendingDown, Scale, PiggyBank, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import { formatCurrency } from '../utils/formatters';
 

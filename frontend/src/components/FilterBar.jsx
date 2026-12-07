@@ -1,4 +1,3 @@
-import React from 'react';
 import { Search, X, Filter, RotateCcw } from 'lucide-react';
 
 export default function FilterBar({
@@ -10,7 +9,6 @@ export default function FilterBar({
   setSelectedCategory,
   categories,
   onResetFilters,
-  totalCount,
 }) {
   const isFiltered = search.trim() !== '' || selectedType !== 'all' || selectedCategory !== 'all';
 

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, AlertCircle, ArrowUpRight, ArrowDownRight, Check, Plus } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { X, AlertCircle, ArrowUpRight, ArrowDownRight, Check } from 'lucide-react';
 
 const MIN_AMOUNT = 0.01;
 const MAX_AMOUNT = 1_000_000_000_000;

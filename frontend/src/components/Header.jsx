@@ -1,4 +1,3 @@
-import React from 'react';
 import { Wallet, Plus, RefreshCw } from 'lucide-react';
 
 export default function Header({ onOpenAddModal, onRefresh, isRefreshing }) {

@@ -1,4 +1,3 @@
-import React from 'react';
 import { Edit2, Trash2, ArrowUpRight, ArrowDownRight, FileText, Inbox } from 'lucide-react';
 import { formatCurrency, formatDate, getCategoryColor } from '../utils/formatters';
 
