@@ -1,4 +1,4 @@
-const API_BASE_URL = '/api';
+export const API_BASE_URL = ((import.meta.env.VITE_API_BASE_URL || '').trim() || '/api').replace(/\/+$/, '');
 
 /**
  * Helper to handle HTTP errors with descriptive messages
@@ -37,11 +37,6 @@ export async function fetchTransactions({ search = '', type = '', category = '' 
 
   const url = `${API_BASE_URL}/transactions${params.toString() ? `?${params.toString()}` : ''}`;
   const response = await fetch(url);
-  return handleResponse(response);
-}
-
-export async function fetchTransaction(id) {
-  const response = await fetch(`${API_BASE_URL}/transactions/${id}`);
   return handleResponse(response);
 }
 

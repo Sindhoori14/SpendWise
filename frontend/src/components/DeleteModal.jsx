@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { AlertTriangle, X, Trash2 } from 'lucide-react';
 import { formatCurrency, formatDate } from '../utils/formatters';
 

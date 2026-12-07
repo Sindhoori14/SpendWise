@@ -52,7 +52,6 @@ export const CATEGORY_COLORS = {
   'Other': '#64748b',
 };
 
-export const DEFAULT_COLOR = '#64748b';
 
 export function getCategoryColor(category, index = 0) {
   if (category && CATEGORY_COLORS[category]) {
