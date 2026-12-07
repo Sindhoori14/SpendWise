@@ -29,6 +29,11 @@ describe('formatDate', () => {
     expect(formatted).toContain('12');
     expect(formatted).toContain('Oct');
     expect(formatted).toContain('2026');
+
+    const janDate = formatDate('2026-01-05');
+    expect(janDate).toContain('5');
+    expect(janDate).toContain('Jan');
+    expect(janDate).toContain('2026');
   });
 
   it('returns "-" for empty or missing dates', () => {
@@ -40,6 +45,7 @@ describe('formatDate', () => {
   it('falls back safely on malformed date strings without throwing', () => {
     expect(formatDate('invalid-date')).toBe('invalid-date');
     expect(formatDate('abc/def/ghi')).toBe('abc/def/ghi');
+    expect(formatDate('2026-10')).toBe('2026-10');
   });
 });
 

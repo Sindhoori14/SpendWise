@@ -18,6 +18,11 @@ describe('api client', () => {
     const defaultApi = await import('./api');
     expect(defaultApi.API_BASE_URL).toBe('/api');
 
+    vi.stubEnv('VITE_API_BASE_URL', '   ');
+    vi.resetModules();
+    const blankEnvApi = await import('./api');
+    expect(blankEnvApi.API_BASE_URL).toBe('/api');
+
     vi.stubEnv('VITE_API_BASE_URL', 'https://api.spendwise.example.com/v1///');
     vi.resetModules();
     const configuredApi = await import('./api');
@@ -34,7 +39,7 @@ describe('api client', () => {
     );
   });
 
-  it('builds transaction query parameters cleanly and supports CRUD calls', async () => {
+  it('builds transaction query parameters and executes CRUD requests', async () => {
     const api = await import('./api');
     globalThis.fetch.mockResolvedValue({
       ok: true,
@@ -44,14 +49,56 @@ describe('api client', () => {
     await api.fetchTransactions({
       search: '  groceries ',
       type: 'expense',
-      category: 'all',
+      category: 'Groceries',
     });
     expect(globalThis.fetch).toHaveBeenCalledWith(
-      '/api/transactions?search=groceries&type=expense'
+      '/api/transactions?search=groceries&type=expense&category=Groceries'
     );
 
-    await api.fetchTransactions();
+    await api.fetchTransactions({ type: 'all', category: 'all' });
     expect(globalThis.fetch).toHaveBeenCalledWith('/api/transactions');
+
+    const newTx = {
+      title: 'Books',
+      amount: 450,
+      type: 'expense',
+      category: 'Education',
+      date: '2026-10-15',
+    };
+    globalThis.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ id: 42, ...newTx }),
+    });
+    const created = await api.createTransaction(newTx);
+    expect(created.id).toBe(42);
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newTx),
+    });
+
+    const patch = { title: 'Updated Books', amount: 500 };
+    globalThis.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ id: 42, ...newTx, ...patch }),
+    });
+    const updated = await api.updateTransaction(42, patch);
+    expect(updated.title).toBe('Updated Books');
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions/42', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+
+    globalThis.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ message: 'Transaction deleted successfully', id: 42 }),
+    });
+    const deleted = await api.deleteTransaction(42);
+    expect(deleted.id).toBe(42);
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions/42', {
+      method: 'DELETE',
+    });
   });
 
   it('throws descriptive error for string detail responses', async () => {
