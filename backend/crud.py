@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, desc
+from sqlalchemy import or_, desc, func, case
 from sqlalchemy.exc import SQLAlchemyError
 from typing import Optional, List, Dict, Any, Tuple
 
@@ -163,68 +163,99 @@ def delete_transaction(db: Session, transaction_id: int) -> bool:
 
 
 def get_summary(db: Session) -> Dict[str, Any]:
-    all_transactions = db.query(Transaction).order_by(Transaction.id.asc()).all()
+    totals_row = db.query(
+        func.coalesce(
+            func.sum(case((Transaction.type == "income", Transaction.amount), else_=0.0)),
+            0.0,
+        ).label("total_income"),
+        func.coalesce(
+            func.sum(case((Transaction.type == "expense", Transaction.amount), else_=0.0)),
+            0.0,
+        ).label("total_expenses"),
+        func.count(Transaction.id).label("transaction_count"),
+        func.coalesce(
+            func.sum(case((Transaction.type == "income", 1), else_=0)),
+            0,
+        ).label("income_count"),
+        func.coalesce(
+            func.sum(case((Transaction.type == "expense", 1), else_=0)),
+            0,
+        ).label("expense_count"),
+    ).one()
 
-    total_income = 0.0
-    total_expenses = 0.0
-    income_count = 0
-    expense_count = 0
-
-    custom_labels: Dict[str, str] = {}
-    category_expense_map: Dict[str, Dict[str, Any]] = {}
-
-    for tx in all_transactions:
-        amount = float(tx.amount)
-        cat_identity: Optional[Tuple[str, str]] = None
-        if tx.category and tx.category.strip():
-            cat_identity = _resolve_category_label(tx.category, custom_labels)
-
-        if tx.type == "income":
-            total_income += amount
-            income_count += 1
-        elif tx.type == "expense":
-            total_expenses += amount
-            expense_count += 1
-
-            if cat_identity is not None:
-                cat_key, cat_label = cat_identity
-                if cat_key not in category_expense_map:
-                    category_expense_map[cat_key] = {
-                        "category": cat_label,
-                        "amount": 0.0,
-                        "count": 0,
-                        "type": "expense",
-                    }
-                category_expense_map[cat_key]["amount"] += amount
-                category_expense_map[cat_key]["count"] += 1
-
-    total_income = round(total_income, 2)
-    total_expenses = round(total_expenses, 2)
+    total_income = round(float(totals_row.total_income), 2)
+    total_expenses = round(float(totals_row.total_expenses), 2)
     balance = round(total_income - total_expenses, 2)
+    transaction_count = int(totals_row.transaction_count)
+    income_count = int(totals_row.income_count)
+    expense_count = int(totals_row.expense_count)
 
-    category_breakdown = []
-    for data in category_expense_map.values():
-        cat_amount = round(data["amount"], 2)
-        percentage = round((cat_amount / total_expenses * 100), 1) if total_expenses > 0 else 0.0
-        category_breakdown.append({
-            "category": data["category"],
-            "amount": cat_amount,
-            "percentage": percentage,
-            "count": data["count"],
-            "type": "expense"
-        })
+    category_breakdown: List[Dict[str, Any]] = []
+    if expense_count > 0:
+        normalized_category_expr = func.lower(func.trim(Transaction.category))
+        expense_groups = (
+            db.query(
+                normalized_category_expr.label("cat_key"),
+                func.sum(Transaction.amount).label("amount"),
+                func.count(Transaction.id).label("count"),
+            )
+            .filter(Transaction.type == "expense")
+            .group_by(normalized_category_expr)
+            .all()
+        )
 
-    # Sort categories by highest spend first with deterministic label tie-breaker
-    category_breakdown.sort(key=lambda x: (-x["amount"], x["category"].lower()))
+        custom_keys = [
+            row.cat_key
+            for row in expense_groups
+            if row.cat_key and row.cat_key not in DEFAULT_CATEGORY_MAP
+        ]
+        custom_labels: Dict[str, str] = {}
+        if custom_keys:
+            min_id_subq = (
+                db.query(func.min(Transaction.id).label("min_id"))
+                .filter(normalized_category_expr.in_(custom_keys))
+                .group_by(normalized_category_expr)
+                .subquery()
+            )
+            label_rows = (
+                db.query(Transaction.category)
+                .join(min_id_subq, Transaction.id == min_id_subq.c.min_id)
+                .order_by(Transaction.id.asc())
+                .all()
+            )
+            for (raw_category,) in label_rows:
+                if raw_category and raw_category.strip():
+                    _resolve_category_label(raw_category, custom_labels)
+
+        for row in expense_groups:
+            if not row.cat_key:
+                continue
+            _, cat_label = _resolve_category_label(row.cat_key, custom_labels)
+            cat_amount = round(float(row.amount or 0.0), 2)
+            percentage = (
+                round((cat_amount / total_expenses * 100), 1)
+                if total_expenses > 0
+                else 0.0
+            )
+            category_breakdown.append({
+                "category": cat_label,
+                "amount": cat_amount,
+                "percentage": percentage,
+                "count": int(row.count),
+                "type": "expense",
+            })
+
+        # Sort categories by highest spend first with deterministic label tie-breaker
+        category_breakdown.sort(key=lambda x: (-x["amount"], x["category"].lower()))
 
     return {
         "total_income": total_income,
         "total_expenses": total_expenses,
         "balance": balance,
-        "transaction_count": len(all_transactions),
+        "transaction_count": transaction_count,
         "income_count": income_count,
         "expense_count": expense_count,
-        "category_breakdown": category_breakdown
+        "category_breakdown": category_breakdown,
     }
 
 
