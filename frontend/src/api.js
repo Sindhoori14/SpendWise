@@ -24,19 +24,20 @@ async function handleResponse(response) {
   return response.json();
 }
 
-export async function fetchSummary() {
-  const response = await fetch(`${API_BASE_URL}/summary`);
+export async function fetchSummary({ signal } = {}) {
+  const url = `${API_BASE_URL}/summary`;
+  const response = signal ? await fetch(url, { signal }) : await fetch(url);
   return handleResponse(response);
 }
 
-export async function fetchTransactions({ search = '', type = '', category = '' } = {}) {
+export async function fetchTransactions({ search = '', type = '', category = '', signal } = {}) {
   const params = new URLSearchParams();
   if (search.trim()) params.append('search', search.trim());
   if (type && type !== 'all') params.append('type', type);
   if (category && category !== 'all') params.append('category', category);
 
   const url = `${API_BASE_URL}/transactions${params.toString() ? `?${params.toString()}` : ''}`;
-  const response = await fetch(url);
+  const response = signal ? await fetch(url, { signal }) : await fetch(url);
   return handleResponse(response);
 }
 
@@ -69,7 +70,8 @@ export async function deleteTransaction(id) {
   return handleResponse(response);
 }
 
-export async function fetchCategories() {
-  const response = await fetch(`${API_BASE_URL}/categories`);
+export async function fetchCategories({ signal } = {}) {
+  const url = `${API_BASE_URL}/categories`;
+  const response = signal ? await fetch(url, { signal }) : await fetch(url);
   return handleResponse(response);
 }
