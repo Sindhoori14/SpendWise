@@ -1,3 +1,4 @@
+import math
 import os
 import sys
 
@@ -5,11 +6,38 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 
-from fastapi import FastAPI, Depends, HTTPException, status, Query
+from fastapi import FastAPI, Depends, HTTPException, Request, status, Query
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from typing import List, Optional
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+
+
+@contextmanager
+def handle_db_errors(action_label: str):
+    """Map validation and database errors to consistent HTTP responses."""
+    try:
+        yield
+    except ValueError as e:
+        raise HTTPException(
+            status_code=422,
+            detail=str(e),
+        )
+    except IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Transaction violates database constraints.",
+        )
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Database error while {action_label} transaction.",
+        )
+
 
 try:
     from backend.database import engine, get_db, Base
@@ -103,6 +131,9 @@ async def lifespan(app: FastAPI):
             for item in seed_data:
                 db.add(item)
             db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
     yield
@@ -114,6 +145,28 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+
+def _sanitize_validation_errors(obj):
+    """Convert non-finite floats or exceptions in validation payloads to JSON-safe values."""
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return str(obj)
+    if isinstance(obj, BaseException):
+        return str(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_validation_errors(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_validation_errors(item) for item in obj]
+    return obj
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Ensure validation errors containing NaN/Infinity return 422 instead of 500."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": jsonable_encoder(_sanitize_validation_errors(exc.errors()))},
+    )
 
 # Configure CORS for local frontend-backend communication
 app.add_middleware(
@@ -161,13 +214,8 @@ def create_transaction(
     db: Session = Depends(get_db)
 ):
     """Create a new income or expense transaction."""
-    try:
+    with handle_db_errors("creating"):
         return crud.create_transaction(db=db, transaction=transaction_in)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to create transaction: {str(e)}"
-        )
 
 
 @app.get("/api/transactions/{transaction_id}", response_model=TransactionResponse, tags=["Transactions"])
@@ -192,11 +240,12 @@ def update_transaction(
     db: Session = Depends(get_db)
 ):
     """Update an existing transaction."""
-    updated = crud.update_transaction(
-        db=db,
-        transaction_id=transaction_id,
-        transaction_update=transaction_in
-    )
+    with handle_db_errors("updating"):
+        updated = crud.update_transaction(
+            db=db,
+            transaction_id=transaction_id,
+            transaction_update=transaction_in
+        )
     if not updated:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -211,7 +260,8 @@ def delete_transaction(
     db: Session = Depends(get_db)
 ):
     """Delete a transaction by ID."""
-    success = crud.delete_transaction(db=db, transaction_id=transaction_id)
+    with handle_db_errors("deleting"):
+        success = crud.delete_transaction(db=db, transaction_id=transaction_id)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
