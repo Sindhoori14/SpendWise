@@ -8,6 +8,8 @@ try:
     from backend.schemas import (
         TransactionCreate,
         TransactionUpdate,
+        DEFAULT_PAGE_LIMIT,
+        MAX_PAGE_LIMIT,
         validate_and_round_amount,
         validate_date_range,
     )
@@ -16,6 +18,8 @@ except ImportError:
     from schemas import (
         TransactionCreate,
         TransactionUpdate,
+        DEFAULT_PAGE_LIMIT,
+        MAX_PAGE_LIMIT,
         validate_and_round_amount,
         validate_date_range,
     )
@@ -83,16 +87,25 @@ def _apply_date_range_filters(
     return query
 
 
-def get_transactions(
+def _validate_pagination(limit: Optional[int], offset: int) -> None:
+    """Validate pagination bounds defensively for both API and direct CRUD callers."""
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("Offset must be a non-negative integer")
+    if limit is not None and (
+        isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > MAX_PAGE_LIMIT
+    ):
+        raise ValueError(f"Limit must be between 1 and {MAX_PAGE_LIMIT}")
+
+
+def _build_filtered_transactions_query(
     db: Session,
     search: Optional[str] = None,
     type: Optional[str] = None,
     category: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    limit: Optional[int] = None,
-    offset: int = 0
-) -> List[Transaction]:
+):
+    """Validate filter parameters and return the filtered Transaction SQLAlchemy query."""
     if type is not None and type not in VALID_TRANSACTION_TYPES:
         raise ValueError("Transaction type filter must be 'income' or 'expense'")
 
@@ -120,13 +133,79 @@ def get_transactions(
         escaped_category = _escape_like_pattern(cleaned_category)
         query = query.filter(Transaction.category.ilike(escaped_category, escape="\\"))
 
-    query = _apply_date_range_filters(query, clean_start, clean_end)
+    return _apply_date_range_filters(query, clean_start, clean_end)
+
+
+def get_transactions(
+    db: Session,
+    search: Optional[str] = None,
+    type: Optional[str] = None,
+    category: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: Optional[int] = None,
+    offset: int = 0
+) -> List[Transaction]:
+    _validate_pagination(limit=limit, offset=offset)
+
+    query = _build_filtered_transactions_query(
+        db=db,
+        search=search,
+        type=type,
+        category=category,
+        start_date=start_date,
+        end_date=end_date,
+    )
     query = query.order_by(desc(Transaction.date), desc(Transaction.id))
 
+    if offset > 0:
+        query = query.offset(offset)
     if limit is not None:
-        query = query.offset(offset).limit(limit)
+        query = query.limit(limit)
 
     return query.all()
+
+
+def get_transactions_paginated(
+    db: Session,
+    search: Optional[str] = None,
+    type: Optional[str] = None,
+    category: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = DEFAULT_PAGE_LIMIT,
+    offset: int = 0,
+) -> Dict[str, Any]:
+    """Return a bounded slice of transactions with SQL-computed total count and pagination metadata."""
+    if limit is None:
+        raise ValueError(f"Limit must be between 1 and {MAX_PAGE_LIMIT}")
+    _validate_pagination(limit=limit, offset=offset)
+
+    base_query = _build_filtered_transactions_query(
+        db=db,
+        search=search,
+        type=type,
+        category=category,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    total = int(base_query.with_entities(func.count(Transaction.id)).scalar() or 0)
+
+    if total == 0 or offset >= total:
+        items: List[Transaction] = []
+    else:
+        items_query = base_query.order_by(desc(Transaction.date), desc(Transaction.id))
+        if offset > 0:
+            items_query = items_query.offset(offset)
+        items = items_query.limit(limit).all()
+
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": (offset + len(items)) < total,
+    }
 
 
 def _commit_with_rollback(db: Session) -> None:
@@ -298,10 +377,28 @@ def get_summary(
 
 
 def get_categories(db: Session) -> List[str]:
-    db_categories = db.query(Transaction.category).order_by(Transaction.id.asc()).all()
-    custom_labels: Dict[str, str] = {}
+    normalized_category_expr = func.lower(func.trim(Transaction.category))
+    default_keys = tuple(DEFAULT_CATEGORY_MAP.keys())
 
-    for (raw_category,) in db_categories:
+    min_id_subq = (
+        db.query(func.min(Transaction.id).label("min_id"))
+        .filter(
+            Transaction.category.isnot(None),
+            func.trim(Transaction.category) != "",
+            ~normalized_category_expr.in_(default_keys),
+        )
+        .group_by(normalized_category_expr)
+        .subquery()
+    )
+    label_rows = (
+        db.query(Transaction.category)
+        .join(min_id_subq, Transaction.id == min_id_subq.c.min_id)
+        .order_by(Transaction.id.asc())
+        .all()
+    )
+
+    custom_labels: Dict[str, str] = {}
+    for (raw_category,) in label_rows:
         if raw_category and raw_category.strip():
             _resolve_category_label(raw_category, custom_labels)
 
