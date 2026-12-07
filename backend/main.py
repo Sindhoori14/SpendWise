@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from typing import List, Optional
+from typing import List, Literal, Optional
 from contextlib import asynccontextmanager, contextmanager
 
 
@@ -191,7 +191,7 @@ def health_check():
 @app.get("/api/transactions", response_model=List[TransactionResponse], tags=["Transactions"])
 def list_transactions(
     search: Optional[str] = Query(None, description="Search in title, category, description"),
-    type: Optional[str] = Query(None, description="Filter by type: 'income' or 'expense'"),
+    type: Optional[Literal["income", "expense"]] = Query(None, description="Filter by type: 'income' or 'expense'"),
     category: Optional[str] = Query(None, description="Filter by category name"),
     limit: Optional[int] = Query(None, ge=1, le=500, description="Limit number of results"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
