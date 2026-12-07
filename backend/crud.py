@@ -1,13 +1,14 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, desc
+from sqlalchemy.exc import SQLAlchemyError
 from typing import Optional, List, Dict, Any
 
 try:
     from backend.models import Transaction
-    from backend.schemas import TransactionCreate, TransactionUpdate
+    from backend.schemas import TransactionCreate, TransactionUpdate, validate_and_round_amount
 except ImportError:
     from models import Transaction
-    from schemas import TransactionCreate, TransactionUpdate
+    from schemas import TransactionCreate, TransactionUpdate, validate_and_round_amount
 
 
 DEFAULT_CATEGORIES = [
@@ -63,6 +64,15 @@ def get_transactions(
     return query.all()
 
 
+def _commit_with_rollback(db: Session) -> None:
+    """Commit the current transaction and roll back cleanly on database error."""
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+
+
 def get_transaction(db: Session, transaction_id: int) -> Optional[Transaction]:
     return db.query(Transaction).filter(Transaction.id == transaction_id).first()
 
@@ -70,14 +80,14 @@ def get_transaction(db: Session, transaction_id: int) -> Optional[Transaction]:
 def create_transaction(db: Session, transaction: TransactionCreate) -> Transaction:
     db_transaction = Transaction(
         title=transaction.title,
-        amount=round(float(transaction.amount), 2),
+        amount=validate_and_round_amount(float(transaction.amount)),
         type=transaction.type,
         category=transaction.category,
         date=transaction.date,
         description=transaction.description
     )
     db.add(db_transaction)
-    db.commit()
+    _commit_with_rollback(db)
     db.refresh(db_transaction)
     return db_transaction
 
@@ -93,7 +103,7 @@ def update_transaction(
 
     update_data = transaction_update.model_dump(exclude_unset=True)
     if "amount" in update_data and update_data["amount"] is not None:
-        update_data["amount"] = round(float(update_data["amount"]), 2)
+        update_data["amount"] = validate_and_round_amount(float(update_data["amount"]))
 
     non_nullable_fields = {"title", "amount", "type", "category", "date"}
     for field, value in update_data.items():
@@ -101,7 +111,7 @@ def update_transaction(
             continue
         setattr(db_transaction, field, value)
 
-    db.commit()
+    _commit_with_rollback(db)
     db.refresh(db_transaction)
     return db_transaction
 
@@ -112,7 +122,7 @@ def delete_transaction(db: Session, transaction_id: int) -> bool:
         return False
 
     db.delete(db_transaction)
-    db.commit()
+    _commit_with_rollback(db)
     return True
 
 

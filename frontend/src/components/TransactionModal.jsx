@@ -1,6 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { X, AlertCircle, ArrowUpRight, ArrowDownRight, Check, Plus } from 'lucide-react';
 
+const MIN_AMOUNT = 0.01;
+const MAX_AMOUNT = 1_000_000_000_000;
+const MAX_TITLE_LENGTH = 100;
+const MAX_CATEGORY_LENGTH = 50;
+const MAX_DESCRIPTION_LENGTH = 500;
+
+function isValidCalendarDate(dateString) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateString)) return false;
+  const [year, month, day] = dateString.split('-').map(Number);
+  const parsed = new Date(year, month - 1, day);
+  return (
+    parsed.getFullYear() === year &&
+    parsed.getMonth() === month - 1 &&
+    parsed.getDate() === day
+  );
+}
+
 const INCOME_CATEGORIES = [
   'Salary',
   'Freelance',
@@ -112,26 +129,39 @@ export default function TransactionModal({
 
     if (!formData.title.trim()) {
       newErrors.title = 'Title is required';
-    } else if (formData.title.trim().length > 100) {
-      newErrors.title = 'Title must be 100 characters or fewer';
+    } else if (formData.title.trim().length > MAX_TITLE_LENGTH) {
+      newErrors.title = `Title must be ${MAX_TITLE_LENGTH} characters or fewer`;
     }
 
-    const numAmount = parseFloat(formData.amount);
-    if (!formData.amount || isNaN(numAmount)) {
-      newErrors.amount = 'Please enter a valid amount';
-    } else if (numAmount <= 0) {
-      newErrors.amount = 'Amount must be greater than ₹0';
+    const rawAmount = String(formData.amount).trim();
+    const numAmount = rawAmount === '' ? NaN : Number(rawAmount);
+    if (!Number.isFinite(numAmount)) {
+      newErrors.amount = 'Please enter a valid finite amount';
+    } else if (numAmount < MIN_AMOUNT) {
+      newErrors.amount = 'Amount must be at least ₹0.01';
+
+    } else if (numAmount > MAX_AMOUNT) {
+      newErrors.amount = 'Amount cannot exceed ₹1,00,00,00,00,000';
+
     }
 
     const activeCat = isCustomCategory ? customCategory.trim() : formData.category;
     if (!activeCat) {
       newErrors.category = 'Please select or enter a category';
+    } else if (activeCat.length > MAX_CATEGORY_LENGTH) {
+      newErrors.category = `Category must be ${MAX_CATEGORY_LENGTH} characters or fewer`;
     }
 
     if (!formData.date) {
       newErrors.date = 'Date is required';
     } else if (!/^\d{4}-\d{2}-\d{2}$/.test(formData.date)) {
       newErrors.date = 'Date must be formatted as YYYY-MM-DD';
+    } else if (!isValidCalendarDate(formData.date)) {
+      newErrors.date = 'Please enter a valid calendar date';
+    }
+
+    if (formData.description.trim().length > MAX_DESCRIPTION_LENGTH) {
+      newErrors.description = `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer`;
     }
 
     setErrors(newErrors);
@@ -146,7 +176,7 @@ export default function TransactionModal({
     try {
       const payload = {
         title: formData.title.trim(),
-        amount: parseFloat(formData.amount),
+        amount: Number(String(formData.amount).trim()),
         type: formData.type,
         category: isCustomCategory ? customCategory.trim() : formData.category,
         date: formData.date,
@@ -248,7 +278,8 @@ export default function TransactionModal({
                   id="tx-amount"
                   type="number"
                   step="0.01"
-                  min="0.01"
+                  min={MIN_AMOUNT}
+                  max={MAX_AMOUNT}
                   className={`form-input pl-currency ${errors.amount ? 'input-error' : ''}`}
                   placeholder="0.00"
                   value={formData.amount}
@@ -320,11 +351,12 @@ export default function TransactionModal({
             <textarea
               id="tx-desc"
               rows="2"
-              className="form-textarea"
+              className={`form-textarea ${errors.description ? 'input-error' : ''}`}
               placeholder="Add memo, invoice number, or payment reference..."
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
             ></textarea>
+            {errors.description && <span className="field-error-text">{errors.description}</span>}
           </div>
 
           {/* Modal Actions */}
