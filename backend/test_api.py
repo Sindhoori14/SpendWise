@@ -927,6 +927,258 @@ def test_get_summary_does_not_hydrate_all_transactions():
         print("[PASS] Verified get_summary() executes SQL aggregation without hydrating Transaction ORM rows")
 
 
+def test_date_range_filtering_transactions_and_summary():
+    with isolated_test_client() as (client, TestingSessionLocal):
+        # 1. Start-date only (inclusive boundary on 2026-10-06 freelance income)
+        res_start_tx = client.get("/api/transactions", params={"start_date": "2026-10-06"})
+        assert res_start_tx.status_code == 200
+        start_txs = res_start_tx.json()
+        assert len(start_txs) == 4
+        assert all(tx["date"] >= "2026-10-06" for tx in start_txs)
+        assert any(tx["date"] == "2026-10-06" for tx in start_txs)
+
+        res_start_sum = client.get("/api/summary", params={"start_date": "2026-10-06"})
+        assert res_start_sum.status_code == 200
+        start_sum = res_start_sum.json()
+        assert start_sum["total_income"] == 25000.0
+        assert start_sum["total_expenses"] == 8070.0
+        assert start_sum["balance"] == 16930.0
+        assert start_sum["transaction_count"] == 4
+        assert start_sum["income_count"] == 1
+        assert start_sum["expense_count"] == 3
+        assert len(start_sum["category_breakdown"]) == 3
+
+        # 2. End-date only (inclusive boundary on 2026-10-04 groceries expense)
+        res_end_tx = client.get("/api/transactions", params={"end_date": "2026-10-04"})
+        assert res_end_tx.status_code == 200
+        end_txs = res_end_tx.json()
+        assert len(end_txs) == 3
+        assert all(tx["date"] <= "2026-10-04" for tx in end_txs)
+        assert any(tx["date"] == "2026-10-04" for tx in end_txs)
+
+        res_end_sum = client.get("/api/summary", params={"end_date": "2026-10-04"})
+        assert res_end_sum.status_code == 200
+        end_sum = res_end_sum.json()
+        assert end_sum["total_income"] == 85000.0
+        assert end_sum["total_expenses"] == 26650.0
+        assert end_sum["balance"] == 58350.0
+        assert end_sum["transaction_count"] == 3
+        assert end_sum["income_count"] == 1
+        assert end_sum["expense_count"] == 2
+
+        # 3. Combined start_date + end_date (inclusive on both boundaries)
+        res_range_tx = client.get(
+            "/api/transactions",
+            params={"start_date": "2026-10-02", "end_date": "2026-10-07"},
+        )
+        assert res_range_tx.status_code == 200
+        range_txs = res_range_tx.json()
+        assert len(range_txs) == 4
+        assert {tx["date"] for tx in range_txs} == {
+            "2026-10-02",
+            "2026-10-04",
+            "2026-10-06",
+            "2026-10-07",
+        }
+
+        res_range_sum = client.get(
+            "/api/summary",
+            params={"start_date": "2026-10-02", "end_date": "2026-10-07"},
+        )
+        assert res_range_sum.status_code == 200
+        range_sum = res_range_sum.json()
+        assert range_sum["total_income"] == 25000.0
+        assert range_sum["total_expenses"] == 30070.0
+        assert range_sum["balance"] == -5070.0
+        assert range_sum["transaction_count"] == 4
+        assert range_sum["income_count"] == 1
+        assert range_sum["expense_count"] == 3
+
+        # 4. Single-day range (start_date == end_date)
+        res_day_tx = client.get(
+            "/api/transactions",
+            params={"start_date": "2026-10-04", "end_date": "2026-10-04"},
+        )
+        assert res_day_tx.status_code == 200
+        day_txs = res_day_tx.json()
+        assert len(day_txs) == 1
+        assert day_txs[0]["date"] == "2026-10-04"
+
+        res_day_sum = client.get(
+            "/api/summary",
+            params={"start_date": "2026-10-04", "end_date": "2026-10-04"},
+        )
+        assert res_day_sum.status_code == 200
+        day_sum = res_day_sum.json()
+        assert day_sum["total_income"] == 0.0
+        assert day_sum["total_expenses"] == 4650.0
+        assert day_sum["balance"] == -4650.0
+        assert day_sum["transaction_count"] == 1
+        assert day_sum["income_count"] == 0
+        assert day_sum["expense_count"] == 1
+        assert day_sum["category_breakdown"][0]["percentage"] == 100.0
+
+        # 5. Non-matching date range returns empty list and zeroed summary
+        res_empty_tx = client.get(
+            "/api/transactions",
+            params={"start_date": "2027-01-01", "end_date": "2027-01-31"},
+        )
+        assert res_empty_tx.status_code == 200
+        assert res_empty_tx.json() == []
+
+        res_empty_sum = client.get(
+            "/api/summary",
+            params={"start_date": "2027-01-01", "end_date": "2027-01-31"},
+        )
+        assert res_empty_sum.status_code == 200
+        assert res_empty_sum.json() == {
+            "total_income": 0.0,
+            "total_expenses": 0.0,
+            "balance": 0.0,
+            "transaction_count": 0,
+            "income_count": 0,
+            "expense_count": 0,
+            "category_breakdown": [],
+        }
+
+        # 6. Combined filters: search + type + category + date range + limit + offset
+        # Add two matching items on different dates inside range and one outside
+        for title, cat, amount, tx_date in [
+            ("Cafe Latte", "Dining Out", 150.0, "2026-10-03"),
+            ("Cafe Espresso", "Dining Out", 200.0, "2026-10-05"),
+            ("Cafe Mocha", "Dining Out", 250.0, "2026-10-15"),
+        ]:
+            create_res = client.post(
+                "/api/transactions",
+                json={
+                    "title": title,
+                    "amount": amount,
+                    "type": "expense",
+                    "category": cat,
+                    "date": tx_date,
+                    "description": "Coffee stop",
+                },
+            )
+            assert create_res.status_code == 201
+
+        res_combo = client.get(
+            "/api/transactions",
+            params={
+                "search": "Cafe",
+                "type": "expense",
+                "category": "Dining Out",
+                "start_date": "2026-10-03",
+                "end_date": "2026-10-10",
+                "limit": 1,
+                "offset": 1,
+            },
+        )
+        assert res_combo.status_code == 200
+        combo_txs = res_combo.json()
+        assert len(combo_txs) == 1
+        assert combo_txs[0]["title"] == "Cafe Latte"
+        assert combo_txs[0]["date"] == "2026-10-03"
+
+        # 7. Custom category casing stays deterministic inside filtered date range
+        # and summary aggregation still hydrates 0 Transaction ORM objects
+        for title, cat, amount, tx_date in [
+            ("Early Custom", "CoffeeClub", 100.0, "2026-11-01"),
+            ("Late Custom", "coffeeclub", 300.0, "2026-11-05"),
+        ]:
+            r = client.post(
+                "/api/transactions",
+                json={
+                    "title": title,
+                    "amount": amount,
+                    "type": "expense",
+                    "category": cat,
+                    "date": tx_date,
+                },
+            )
+            assert r.status_code == 201
+
+        res_custom_range = client.get(
+            "/api/summary",
+            params={"start_date": "2026-11-02", "end_date": "2026-11-10"},
+        )
+        assert res_custom_range.status_code == 200
+        custom_sum = res_custom_range.json()
+        assert custom_sum["total_expenses"] == 300.0
+        assert len(custom_sum["category_breakdown"]) == 1
+        # Only the 2026-11-05 row falls inside the filtered range, so its casing wins
+        assert custom_sum["category_breakdown"][0]["category"] == "coffeeclub"
+
+        from sqlalchemy import event
+        from sqlalchemy.orm import Session
+        import crud
+
+        hydrated_rows = []
+
+        def on_loaded(instance, context):
+            hydrated_rows.append(type(instance).__name__)
+
+        event.listen(Session, "loaded_as_persistent", on_loaded)
+        try:
+            with TestingSessionLocal() as db:
+                sql_summary = crud.get_summary(
+                    db, start_date="2026-10-01", end_date="2026-10-31"
+                )
+                assert sql_summary["transaction_count"] == 10
+        finally:
+            event.remove(Session, "loaded_as_persistent", on_loaded)
+
+        assert hydrated_rows == []
+        print("[PASS] Verified inclusive date-range filtering across transactions, summary, combined filters, and zero ORM hydration")
+
+
+def test_date_range_validation_errors():
+    with isolated_test_client() as (client, TestingSessionLocal):
+        invalid_single_dates = [
+            "2026-10-1",
+            "2026/10/01",
+            "not-a-date",
+            "",
+            "2026-02-30",
+            "2026-04-31",
+        ]
+
+        for bad_date in invalid_single_dates:
+            for param_name in ("start_date", "end_date"):
+                for endpoint in ("/api/transactions", "/api/summary"):
+                    res = client.get(endpoint, params={param_name: bad_date})
+                    _assert_valid_422_json(
+                        res, f"{endpoint} {param_name}={bad_date!r}"
+                    )
+
+        # Inverted range: start_date > end_date
+        for endpoint in ("/api/transactions", "/api/summary"):
+            res = client.get(
+                endpoint,
+                params={"start_date": "2026-10-15", "end_date": "2026-10-10"},
+            )
+            _assert_valid_422_json(res, f"{endpoint} inverted date range")
+
+        # Direct CRUD validation guards raise ValueError
+        import crud
+
+        with TestingSessionLocal() as db:
+            for bad_kwargs in (
+                {"start_date": "2026-02-30"},
+                {"end_date": "2026/10/01"},
+                {"start_date": ""},
+                {"start_date": "2026-10-15", "end_date": "2026-10-10"},
+            ):
+                for fn in (crud.get_transactions, crud.get_summary):
+                    raised = False
+                    try:
+                        fn(db, **bad_kwargs)
+                    except ValueError:
+                        raised = True
+                    assert raised, f"{fn.__name__} did not raise ValueError for {bad_kwargs}"
+
+        print("[PASS] Verified date format, calendar validity, empty string, and start_date > end_date validation errors")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -941,4 +1193,6 @@ if __name__ == "__main__":
     test_case_insensitive_category_grouping_and_listing()
     test_sql_summary_aggregation_empty_income_expense_and_mixed()
     test_get_summary_does_not_hydrate_all_transactions()
+    test_date_range_filtering_transactions_and_summary()
+    test_date_range_validation_errors()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
