@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, field_validator, ConfigDict
-from typing import Optional, Literal, List
+from typing import Optional, Literal, List, Tuple
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 import math
@@ -7,6 +7,7 @@ import re
 
 MIN_TRANSACTION_AMOUNT = 0.01
 MAX_TRANSACTION_AMOUNT = 1_000_000_000_000.0
+DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def validate_and_round_amount(value: float) -> float:
@@ -26,7 +27,30 @@ def validate_and_round_amount(value: float) -> float:
         raise ValueError(f"Amount must not exceed {MAX_TRANSACTION_AMOUNT:,.2f}")
     return rounded
 
-DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+def validate_iso_date(value: str, field_name: str = "Date") -> str:
+    """Validate strict YYYY-MM-DD format and actual calendar date."""
+    if not isinstance(value, str) or not DATE_REGEX.match(value):
+        raise ValueError(f"{field_name} must be formatted as YYYY-MM-DD")
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        if field_name == "Date":
+            raise ValueError("Invalid calendar date")
+        raise ValueError(f"Invalid calendar date for {field_name}")
+    return value
+
+
+def validate_date_range(
+    start_date: Optional[str],
+    end_date: Optional[str],
+) -> Tuple[Optional[str], Optional[str]]:
+    """Validate optional start/end ISO dates and ensure start_date <= end_date."""
+    clean_start = validate_iso_date(start_date, "start_date") if start_date is not None else None
+    clean_end = validate_iso_date(end_date, "end_date") if end_date is not None else None
+    if clean_start is not None and clean_end is not None and clean_start > clean_end:
+        raise ValueError("start_date cannot be later than end_date")
+    return clean_start, clean_end
 
 
 class TransactionBase(BaseModel):
@@ -74,14 +98,7 @@ class TransactionBase(BaseModel):
     @field_validator("date")
     @classmethod
     def validate_date(cls, v: str) -> str:
-        if not DATE_REGEX.match(v):
-            raise ValueError("Date must be formatted as YYYY-MM-DD")
-        # Validate actual calendar date
-        try:
-            datetime.strptime(v, "%Y-%m-%d")
-        except ValueError:
-            raise ValueError("Invalid calendar date")
-        return v
+        return validate_iso_date(v)
 
     @field_validator("description")
     @classmethod
@@ -154,13 +171,7 @@ class TransactionUpdate(BaseModel):
     @classmethod
     def validate_date(cls, v: Optional[str]) -> Optional[str]:
         if v is not None:
-            if not DATE_REGEX.match(v):
-                raise ValueError("Date must be formatted as YYYY-MM-DD")
-            try:
-                datetime.strptime(v, "%Y-%m-%d")
-            except ValueError:
-                raise ValueError("Invalid calendar date")
-            return v
+            return validate_iso_date(v)
         return v
 
     @field_validator("description")
