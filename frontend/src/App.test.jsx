@@ -351,4 +351,95 @@ describe('App fetch lifecycle & performance', () => {
 
     errorSpy.mockRestore();
   });
+
+  it('aborts in-flight dashboard and transaction requests on component unmount', async () => {
+    const signals = [];
+    globalThis.fetch = vi.fn((_url, options) => {
+      if (options?.signal) {
+        signals.push(options.signal);
+      }
+      return new Promise(() => {});
+    });
+
+    const { unmount } = render(<App />);
+    expect(signals).toHaveLength(3);
+    expect(signals.every((s) => s.aborted === false)).toBe(true);
+
+    unmount();
+    expect(signals.every((s) => s.aborted === true)).toBe(true);
+  });
+
+  it('handles handleRefresh with a pending debounced search without aborting or double-fetching', async () => {
+    vi.useFakeTimers();
+    const txSignals = [];
+    globalThis.fetch = vi.fn((url, options) => {
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url.startsWith('/api/transactions')) {
+        txSignals.push({ url, signal: options?.signal });
+        return jsonResponse(MOCK_TRANSACTIONS);
+      }
+      return jsonResponse({});
+    });
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const searchInput = screen.getByPlaceholderText('Search by title, category, notes...');
+    fireEvent.change(searchInput, { target: { value: 'coffee' } });
+
+    // Immediately click Refresh before 250ms debounce fires
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Refresh data'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const coffeeCalls = txSignals.filter((c) => c.url === '/api/transactions?search=coffee');
+    expect(coffeeCalls).toHaveLength(1);
+    expect(coffeeCalls[0].signal.aborted).toBe(false);
+    expect(screen.getByText('Dashboard refreshed successfully')).toBeInTheDocument();
+
+    // Advancing past debounce window must not fire a duplicate request
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+      await Promise.resolve();
+    });
+    expect(
+      txSignals.filter((c) => c.url === '/api/transactions?search=coffee')
+    ).toHaveLength(1);
+  });
+
+  it('does not show error toast when an in-flight refresh is aborted by a newer filter change', async () => {
+    const refreshTxDeferred = deferred();
+    globalThis.fetch = vi.fn((url) => {
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/transactions') return refreshTxDeferred.promise;
+      if (url === '/api/transactions?type=expense') return jsonResponse([MOCK_TRANSACTIONS[1]]);
+      return jsonResponse({});
+    });
+
+    // Initial mount uses immediate response
+    globalThis.fetch.mockImplementationOnce(() => jsonResponse(MOCK_SUMMARY))
+      .mockImplementationOnce(() => jsonResponse(MOCK_CATEGORIES))
+      .mockImplementationOnce(() => jsonResponse(MOCK_TRANSACTIONS));
+
+    render(<App />);
+    await screen.findByText('Monthly Salary');
+
+    // Start refresh whose /api/transactions stays pending, then immediately change filter
+    fireEvent.click(screen.getByTitle('Refresh data'));
+    fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));
+
+    await act(async () => {
+      refreshTxDeferred.reject(new DOMException('Aborted', 'AbortError'));
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText('Failed to refresh dashboard data')).not.toBeInTheDocument();
+  });
 });

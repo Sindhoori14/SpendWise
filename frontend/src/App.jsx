@@ -52,6 +52,7 @@ export default function App() {
   const txAbortRef = useRef(null);
   const txRequestIdRef = useRef(0);
   const skipNextTxEffectRef = useRef(false);
+  const refreshIdRef = useRef(0);
 
   const loading = initialDashboardLoading || initialTxLoading;
   const connectionErrors = [dashboardError, transactionsError].filter(Boolean);
@@ -105,13 +106,22 @@ export default function App() {
   }, []);
 
   // Load transactions based on provided filters
-  const loadTransactions = useCallback(async ({ search: query, type, category }) => {
+  const loadTransactions = useCallback(async ({ search: query, type, category, signal: externalSignal }) => {
     if (txAbortRef.current) {
       txAbortRef.current.abort();
     }
     const controller = new AbortController();
     txAbortRef.current = controller;
     const requestId = ++txRequestIdRef.current;
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
 
     try {
       const data = await fetchTransactions({
@@ -140,6 +150,9 @@ export default function App() {
       );
       return false;
     } finally {
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
       if (txAbortRef.current === controller) {
         txAbortRef.current = null;
       }
@@ -166,24 +179,33 @@ export default function App() {
     };
   }, [loadDashboardData]);
 
+  // Abort any in-flight imperative requests (e.g. handleRefresh) on unmount
+  useEffect(() => () => {
+    dashboardAbortRef.current?.abort();
+    txAbortRef.current?.abort();
+  }, []);
+
   // Load transactions on mount and whenever active filters change
   useEffect(() => {
     if (skipNextTxEffectRef.current) {
       skipNextTxEffectRef.current = false;
       return undefined;
     }
+    const effectController = new AbortController();
     loadTransactions({
       search: debouncedSearch,
       type: selectedType,
       category: selectedCategory,
+      signal: effectController.signal,
     });
     return () => {
-      txAbortRef.current?.abort();
+      effectController.abort();
     };
   }, [debouncedSearch, selectedType, selectedCategory, loadTransactions]);
 
   // Refresh handler
   const handleRefresh = async () => {
+    const refreshId = ++refreshIdRef.current;
     setIsRefreshing(true);
     if (search !== debouncedSearch) {
       skipNextTxEffectRef.current = true;
@@ -204,7 +226,9 @@ export default function App() {
         showToast('Failed to refresh dashboard data', 'error');
       }
     } finally {
-      setIsRefreshing(false);
+      if (refreshId === refreshIdRef.current) {
+        setIsRefreshing(false);
+      }
     }
   };
 
