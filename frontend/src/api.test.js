@@ -160,4 +160,29 @@ describe('api client', () => {
 
     await expect(api.fetchSummary()).rejects.toThrow('HTTP error! status: 500');
   });
+
+  it('forwards AbortSignal to fetch when provided', async () => {
+    const api = await import('./api');
+    const controller = new AbortController();
+    globalThis.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => [],
+    });
+
+    await api.fetchSummary({ signal: controller.signal });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/summary', {
+      signal: controller.signal,
+    });
+
+    await api.fetchCategories({ signal: controller.signal });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/categories', {
+      signal: controller.signal,
+    });
+
+    await api.fetchTransactions({ search: 'rent', signal: controller.signal });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      '/api/transactions?search=rent',
+      { signal: controller.signal }
+    );
+  });
 });

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Header from './components/Header';
 import SummaryCards from './components/SummaryCards';
 import CategoryChart from './components/CategoryChart';
@@ -17,6 +17,8 @@ import {
 } from './api';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
+const SEARCH_DEBOUNCE_MS = 250;
+
 export default function App() {
   const [summary, setSummary] = useState(null);
   const [transactions, setTransactions] = useState([]);
@@ -24,13 +26,16 @@ export default function App() {
 
   // Filter states
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedType, setSelectedType] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
 
   // UI state
-  const [loading, setLoading] = useState(true);
+  const [initialDashboardLoading, setInitialDashboardLoading] = useState(true);
+  const [initialTxLoading, setInitialTxLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [connectionError, setConnectionError] = useState(null);
+  const [dashboardError, setDashboardError] = useState(null);
+  const [transactionsError, setTransactionsError] = useState(null);
 
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -41,62 +46,190 @@ export default function App() {
   // Toast notifications
   const [toast, setToast] = useState(null);
 
+  // In-flight request cancellation and ordering guards
+  const dashboardAbortRef = useRef(null);
+  const dashboardRequestIdRef = useRef(0);
+  const txAbortRef = useRef(null);
+  const txRequestIdRef = useRef(0);
+  const skipNextTxEffectRef = useRef(false);
+  const refreshIdRef = useRef(0);
+
+  const loading = initialDashboardLoading || initialTxLoading;
+  const connectionErrors = [dashboardError, transactionsError].filter(Boolean);
+
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
   };
 
   // Load summary and categories
   const loadDashboardData = useCallback(async () => {
+    if (dashboardAbortRef.current) {
+      dashboardAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    dashboardAbortRef.current = controller;
+    const requestId = ++dashboardRequestIdRef.current;
+
     try {
       const [sumData, catData] = await Promise.all([
-        fetchSummary(),
-        fetchCategories(),
+        fetchSummary({ signal: controller.signal }),
+        fetchCategories({ signal: controller.signal }),
       ]);
+      if (requestId !== dashboardRequestIdRef.current || controller.signal.aborted) {
+        return null;
+      }
       setSummary(sumData);
       setCategories(catData);
-      setConnectionError(null);
+      setDashboardError(null);
+      return true;
     } catch (err) {
+      if (
+        err?.name === 'AbortError' ||
+        controller.signal.aborted ||
+        requestId !== dashboardRequestIdRef.current
+      ) {
+        return null;
+      }
       console.error('Error fetching dashboard data:', err);
-      setConnectionError(
+      setDashboardError(
         'Unable to connect to SpendWise backend. Please ensure the FastAPI server is running on http://127.0.0.1:8000.'
       );
+      return false;
+    } finally {
+      if (dashboardAbortRef.current === controller) {
+        dashboardAbortRef.current = null;
+      }
+      if (!controller.signal.aborted && requestId === dashboardRequestIdRef.current) {
+        setInitialDashboardLoading(false);
+      }
     }
   }, []);
 
-  // Load transactions based on current filters
-  const loadTransactions = useCallback(async () => {
+  // Load transactions based on provided filters
+  const loadTransactions = useCallback(async ({ search: query, type, category, signal: externalSignal }) => {
+    if (txAbortRef.current) {
+      txAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    txAbortRef.current = controller;
+    const requestId = ++txRequestIdRef.current;
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
     try {
       const data = await fetchTransactions({
-        search,
-        type: selectedType,
-        category: selectedCategory,
+        search: query,
+        type,
+        category,
+        signal: controller.signal,
       });
+      if (requestId !== txRequestIdRef.current || controller.signal.aborted) {
+        return null;
+      }
       setTransactions(data);
-      setConnectionError(null);
+      setTransactionsError(null);
+      return true;
     } catch (err) {
+      if (
+        err?.name === 'AbortError' ||
+        controller.signal.aborted ||
+        requestId !== txRequestIdRef.current
+      ) {
+        return null;
+      }
       console.error('Error fetching transactions:', err);
-      setConnectionError(
+      setTransactionsError(
         'Unable to fetch transactions from server. Please check your backend connection.'
       );
+      return false;
+    } finally {
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (txAbortRef.current === controller) {
+        txAbortRef.current = null;
+      }
+      if (!controller.signal.aborted && requestId === txRequestIdRef.current) {
+        setInitialTxLoading(false);
+      }
     }
-  }, [search, selectedType, selectedCategory]);
+  }, []);
 
-  // Initial load
+  // Debounce search input before triggering transaction queries
   useEffect(() => {
-    const init = async () => {
-      setLoading(true);
-      await Promise.all([loadDashboardData(), loadTransactions()]);
-      setLoading(false);
+    if (search === debouncedSearch) return undefined;
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [search, debouncedSearch]);
+
+  // Initial dashboard summary & categories load (independent of filter changes)
+  useEffect(() => {
+    loadDashboardData();
+    return () => {
+      dashboardAbortRef.current?.abort();
     };
-    init();
-  }, [loadDashboardData, loadTransactions]);
+  }, [loadDashboardData]);
+
+  // Abort any in-flight imperative requests (e.g. handleRefresh) on unmount
+  useEffect(() => () => {
+    dashboardAbortRef.current?.abort();
+    txAbortRef.current?.abort();
+  }, []);
+
+  // Load transactions on mount and whenever active filters change
+  useEffect(() => {
+    if (skipNextTxEffectRef.current) {
+      skipNextTxEffectRef.current = false;
+      return undefined;
+    }
+    const effectController = new AbortController();
+    loadTransactions({
+      search: debouncedSearch,
+      type: selectedType,
+      category: selectedCategory,
+      signal: effectController.signal,
+    });
+    return () => {
+      effectController.abort();
+    };
+  }, [debouncedSearch, selectedType, selectedCategory, loadTransactions]);
 
   // Refresh handler
   const handleRefresh = async () => {
+    const refreshId = ++refreshIdRef.current;
     setIsRefreshing(true);
-    await Promise.all([loadDashboardData(), loadTransactions()]);
-    setIsRefreshing(false);
-    showToast('Dashboard refreshed successfully', 'success');
+    if (search !== debouncedSearch) {
+      skipNextTxEffectRef.current = true;
+      setDebouncedSearch(search);
+    }
+    try {
+      const [dashboardOk, transactionsOk] = await Promise.all([
+        loadDashboardData(),
+        loadTransactions({
+          search,
+          type: selectedType,
+          category: selectedCategory,
+        }),
+      ]);
+      if (dashboardOk === true && transactionsOk === true) {
+        showToast('Dashboard refreshed successfully', 'success');
+      } else if (dashboardOk === false || transactionsOk === false) {
+        showToast('Failed to refresh dashboard data', 'error');
+      }
+    } finally {
+      if (refreshId === refreshIdRef.current) {
+        setIsRefreshing(false);
+      }
+    }
   };
 
   // Open Add modal
@@ -122,7 +255,14 @@ export default function App() {
         showToast('Transaction added successfully', 'success');
       }
       // Refresh both summary and transactions list
-      await Promise.all([loadDashboardData(), loadTransactions()]);
+      await Promise.all([
+        loadDashboardData(),
+        loadTransactions({
+          search: debouncedSearch,
+          type: selectedType,
+          category: selectedCategory,
+        }),
+      ]);
     } catch (err) {
       showToast(err.message || 'Operation failed', 'error');
       throw err;
@@ -137,7 +277,14 @@ export default function App() {
       await deleteTransaction(deletingTransaction.id);
       showToast('Transaction deleted successfully', 'success');
       setDeletingTransaction(null);
-      await Promise.all([loadDashboardData(), loadTransactions()]);
+      await Promise.all([
+        loadDashboardData(),
+        loadTransactions({
+          search: debouncedSearch,
+          type: selectedType,
+          category: selectedCategory,
+        }),
+      ]);
     } catch (err) {
       showToast(err.message || 'Failed to delete transaction', 'error');
     } finally {
@@ -148,6 +295,7 @@ export default function App() {
   // Reset filters
   const handleResetFilters = () => {
     setSearch('');
+    setDebouncedSearch('');
     setSelectedType('all');
     setSelectedCategory('all');
   };
@@ -167,13 +315,15 @@ export default function App() {
       <main className="main-content">
         <div className="content-container">
           {/* Connection Error Banner */}
-          {connectionError && (
+          {connectionErrors.length > 0 && (
             <div className="connection-error-banner">
               <div className="error-banner-content">
                 <AlertCircle size={20} className="error-banner-icon" />
                 <div>
                   <h4 className="error-banner-title">Backend Connection Issue</h4>
-                  <p className="error-banner-message">{connectionError}</p>
+                  {connectionErrors.map((errMsg, idx) => (
+                    <p key={idx} className="error-banner-message">{errMsg}</p>
+                  ))}
                 </div>
               </div>
               <button className="btn-secondary btn-sm" onClick={handleRefresh}>
