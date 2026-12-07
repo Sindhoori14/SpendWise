@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, desc
 from sqlalchemy.exc import SQLAlchemyError
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 
 try:
     from backend.models import Transaction
@@ -29,6 +29,36 @@ DEFAULT_CATEGORIES = [
     "Other"
 ]
 
+DEFAULT_CATEGORY_MAP: Dict[str, str] = {cat.lower(): cat for cat in DEFAULT_CATEGORIES}
+VALID_TRANSACTION_TYPES = ("income", "expense")
+
+
+def _escape_like_pattern(value: str, escape_char: str = "\\") -> str:
+    """Escape SQL LIKE/ILIKE wildcard characters (\\, %, _) for literal matching."""
+    return (
+        value.replace(escape_char, escape_char + escape_char)
+        .replace("%", escape_char + "%")
+        .replace("_", escape_char + "_")
+    )
+
+
+def _resolve_category_label(
+    raw_category: str,
+    custom_labels: Dict[str, str],
+) -> Tuple[str, str]:
+    """
+    Resolve (canonical_key, display_label) case-insensitively.
+    Default categories keep their canonical DEFAULT_CATEGORIES casing;
+    custom categories retain the first-seen trimmed label.
+    """
+    cleaned = raw_category.strip()
+    key = cleaned.lower()
+    if key in DEFAULT_CATEGORY_MAP:
+        return key, DEFAULT_CATEGORY_MAP[key]
+    if key not in custom_labels:
+        custom_labels[key] = cleaned
+    return key, custom_labels[key]
+
 
 def get_transactions(
     db: Session,
@@ -40,21 +70,27 @@ def get_transactions(
 ) -> List[Transaction]:
     query = db.query(Transaction)
 
-    if search:
-        search_pattern = f"%{search.strip()}%"
+    cleaned_search = search.strip() if search else ""
+    if cleaned_search:
+        escaped_search = _escape_like_pattern(cleaned_search)
+        search_pattern = f"%{escaped_search}%"
         query = query.filter(
             or_(
-                Transaction.title.ilike(search_pattern),
-                Transaction.category.ilike(search_pattern),
-                Transaction.description.ilike(search_pattern)
+                Transaction.title.ilike(search_pattern, escape="\\"),
+                Transaction.category.ilike(search_pattern, escape="\\"),
+                Transaction.description.ilike(search_pattern, escape="\\"),
             )
         )
 
-    if type and type.lower() in ["income", "expense"]:
-        query = query.filter(Transaction.type == type.lower())
+    if type is not None:
+        if type not in VALID_TRANSACTION_TYPES:
+            raise ValueError("Transaction type filter must be 'income' or 'expense'")
+        query = query.filter(Transaction.type == type)
 
-    if category and category.strip():
-        query = query.filter(Transaction.category.ilike(category.strip()))
+    cleaned_category = category.strip() if category else ""
+    if cleaned_category:
+        escaped_category = _escape_like_pattern(cleaned_category)
+        query = query.filter(Transaction.category.ilike(escaped_category, escape="\\"))
 
     query = query.order_by(desc(Transaction.date), desc(Transaction.id))
 
@@ -127,17 +163,22 @@ def delete_transaction(db: Session, transaction_id: int) -> bool:
 
 
 def get_summary(db: Session) -> Dict[str, Any]:
-    all_transactions = db.query(Transaction).all()
+    all_transactions = db.query(Transaction).order_by(Transaction.id.asc()).all()
 
     total_income = 0.0
     total_expenses = 0.0
     income_count = 0
     expense_count = 0
 
+    custom_labels: Dict[str, str] = {}
     category_expense_map: Dict[str, Dict[str, Any]] = {}
 
     for tx in all_transactions:
         amount = float(tx.amount)
+        cat_identity: Optional[Tuple[str, str]] = None
+        if tx.category and tx.category.strip():
+            cat_identity = _resolve_category_label(tx.category, custom_labels)
+
         if tx.type == "income":
             total_income += amount
             income_count += 1
@@ -145,30 +186,36 @@ def get_summary(db: Session) -> Dict[str, Any]:
             total_expenses += amount
             expense_count += 1
 
-            cat = tx.category.strip()
-            if cat not in category_expense_map:
-                category_expense_map[cat] = {"amount": 0.0, "count": 0, "type": "expense"}
-            category_expense_map[cat]["amount"] += amount
-            category_expense_map[cat]["count"] += 1
+            if cat_identity is not None:
+                cat_key, cat_label = cat_identity
+                if cat_key not in category_expense_map:
+                    category_expense_map[cat_key] = {
+                        "category": cat_label,
+                        "amount": 0.0,
+                        "count": 0,
+                        "type": "expense",
+                    }
+                category_expense_map[cat_key]["amount"] += amount
+                category_expense_map[cat_key]["count"] += 1
 
     total_income = round(total_income, 2)
     total_expenses = round(total_expenses, 2)
     balance = round(total_income - total_expenses, 2)
 
     category_breakdown = []
-    for cat, data in category_expense_map.items():
+    for data in category_expense_map.values():
         cat_amount = round(data["amount"], 2)
         percentage = round((cat_amount / total_expenses * 100), 1) if total_expenses > 0 else 0.0
         category_breakdown.append({
-            "category": cat,
+            "category": data["category"],
             "amount": cat_amount,
             "percentage": percentage,
             "count": data["count"],
             "type": "expense"
         })
 
-    # Sort categories by highest spend first
-    category_breakdown.sort(key=lambda x: x["amount"], reverse=True)
+    # Sort categories by highest spend first with deterministic label tie-breaker
+    category_breakdown.sort(key=lambda x: (-x["amount"], x["category"].lower()))
 
     return {
         "total_income": total_income,
@@ -182,14 +229,11 @@ def get_summary(db: Session) -> Dict[str, Any]:
 
 
 def get_categories(db: Session) -> List[str]:
-    # Distinct categories already in the db
-    db_categories = db.query(Transaction.category).distinct().all()
-    used_categories = {row[0].strip() for row in db_categories if row[0]}
+    db_categories = db.query(Transaction.category).order_by(Transaction.id.asc()).all()
+    custom_labels: Dict[str, str] = {}
 
-    # Merge with default categories maintaining unique values
-    all_categories = list(DEFAULT_CATEGORIES)
-    for cat in sorted(used_categories):
-        if cat not in all_categories:
-            all_categories.append(cat)
+    for (raw_category,) in db_categories:
+        if raw_category and raw_category.strip():
+            _resolve_category_label(raw_category, custom_labels)
 
-    return all_categories
+    return list(DEFAULT_CATEGORIES) + sorted(custom_labels.values(), key=str.lower)
