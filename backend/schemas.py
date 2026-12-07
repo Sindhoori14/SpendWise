@@ -7,6 +7,8 @@ import re
 
 MIN_TRANSACTION_AMOUNT = 0.01
 MAX_TRANSACTION_AMOUNT = 1_000_000_000_000.0
+DEFAULT_PAGE_LIMIT = 50
+MAX_PAGE_LIMIT = 500
 DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -206,3 +208,11 @@ class SummaryResponse(BaseModel):
     income_count: int
     expense_count: int
     category_breakdown: List[CategoryBreakdownItem]
+
+
+class PaginatedTransactionsResponse(BaseModel):
+    items: List[TransactionResponse]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
