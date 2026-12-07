@@ -1179,6 +1179,296 @@ def test_date_range_validation_errors():
         print("[PASS] Verified date format, calendar validity, empty string, and start_date > end_date validation errors")
 
 
+def test_pagination_offset_without_limit_and_validation():
+    with isolated_test_client() as (client, TestingSessionLocal):
+        # 1. Legacy endpoint keeps returning a plain JSON array with no X-Total-Count header
+        # and executes only 1 SQL query (no extra COUNT)
+        executed_sql = []
+
+        def capture_sql(conn, cursor, statement, parameters, context, executemany):
+            executed_sql.append(statement)
+
+        with TestingSessionLocal() as db:
+            bind_engine = db.get_bind()
+            event.listen(bind_engine, "before_cursor_execute", capture_sql)
+            try:
+                res_all = client.get("/api/transactions")
+                assert res_all.status_code == 200
+                assert "x-total-count" not in {k.lower() for k in res_all.headers.keys()}
+                all_txs = res_all.json()
+                assert isinstance(all_txs, list)
+                assert len(all_txs) == 7
+                assert len(executed_sql) == 1
+                assert "count(" not in executed_sql[0].lower()
+            finally:
+                event.remove(bind_engine, "before_cursor_execute", capture_sql)
+
+        # 2. offset without limit skips initial rows in deterministic (desc date, desc id) order
+        res_offset_only = client.get("/api/transactions", params={"offset": 3})
+        assert res_offset_only.status_code == 200
+        offset_txs = res_offset_only.json()
+        assert [tx["id"] for tx in offset_txs] == [tx["id"] for tx in all_txs[3:]]
+
+        # Beyond-end offset without limit returns empty list cleanly
+        res_offset_beyond = client.get("/api/transactions", params={"offset": 100})
+        assert res_offset_beyond.status_code == 200
+        assert res_offset_beyond.json() == []
+
+        # 3. Direct CRUD bounds checks reject invalid limit/offset values
+        with TestingSessionLocal() as db:
+            assert [tx.id for tx in crud.get_transactions(db, offset=2)] == [
+                tx["id"] for tx in all_txs[2:]
+            ]
+            for bad_kwargs in (
+                {"offset": -1},
+                {"offset": True},
+                {"limit": 0},
+                {"limit": -5},
+                {"limit": 501},
+                {"limit": False},
+            ):
+                raised = False
+                try:
+                    crud.get_transactions(db, **bad_kwargs)
+                except ValueError:
+                    raised = True
+                assert raised, f"crud.get_transactions did not raise ValueError for {bad_kwargs}"
+
+            for bad_paginated_kwargs in (
+                {"limit": None},
+                {"limit": 0},
+                {"limit": 501},
+                {"limit": True},
+                {"offset": -1},
+                {"offset": True},
+            ):
+                raised = False
+                try:
+                    crud.get_transactions_paginated(db, **bad_paginated_kwargs)
+                except ValueError:
+                    raised = True
+                assert raised, (
+                    f"crud.get_transactions_paginated did not raise ValueError for {bad_paginated_kwargs}"
+                )
+
+        # 4. API query validation rejects invalid limit, offset, type, and date range
+        for bad_params in (
+            {"limit": 0},
+            {"limit": -1},
+            {"limit": 501},
+            {"offset": -1},
+            {"type": "transfer"},
+            {"start_date": "2026-02-30"},
+            {"start_date": "2026-10-15", "end_date": "2026-10-10"},
+        ):
+            res_bad = client.get("/api/transactions/paginated", params=bad_params)
+            _assert_valid_422_json(res_bad, f"/api/transactions/paginated {bad_params}")
+
+        print("[PASS] Verified legacy compatibility, offset without limit, and CRUD/API pagination bounds")
+
+
+def test_paginated_transactions_traversal_ordering_and_sql_efficiency():
+    with isolated_test_client() as (client, TestingSessionLocal):
+        # Add 5 transactions sharing the exact same date to verify deterministic tie-breaking across pages
+        same_date_ids = []
+        for idx in range(5):
+            r = client.post(
+                "/api/transactions",
+                json={
+                    "title": f"SameDay Item {idx}",
+                    "amount": 100.0 + idx,
+                    "type": "expense",
+                    "category": "Groceries",
+                    "date": "2026-10-20",
+                    "description": f"Batch item {idx}",
+                },
+            )
+            assert r.status_code == 201
+            same_date_ids.append(r.json()["id"])
+
+        # Default limit=50 returns all 12 records in one page
+        res_default = client.get("/api/transactions/paginated")
+        assert res_default.status_code == 200
+        default_page = res_default.json()
+        assert default_page["limit"] == 50
+        assert default_page["offset"] == 0
+        assert default_page["total"] == 12
+        assert default_page["has_more"] is False
+        assert len(default_page["items"]) == 12
+        # Top 5 items share 2026-10-20 and must be ordered strictly descending by id
+        assert [tx["id"] for tx in default_page["items"][:5]] == sorted(same_date_ids, reverse=True)
+
+        # Walk all 12 rows using limit=3 across 4 pages without duplicates or gaps
+        collected_ids = []
+        expected_pages = [
+            (0, 3, True),
+            (3, 3, True),
+            (6, 3, True),
+            (9, 3, False),
+        ]
+        for offset_val, expected_len, expected_has_more in expected_pages:
+            res_p = client.get(
+                "/api/transactions/paginated",
+                params={"limit": 3, "offset": offset_val},
+            )
+            assert res_p.status_code == 200
+            body = res_p.json()
+            assert body["total"] == 12
+            assert body["limit"] == 3
+            assert body["offset"] == offset_val
+            assert body["has_more"] is expected_has_more
+            assert len(body["items"]) == expected_len
+            collected_ids.extend(tx["id"] for tx in body["items"])
+
+        assert len(collected_ids) == 12
+        assert len(set(collected_ids)) == 12
+        assert collected_ids == [tx["id"] for tx in default_page["items"]]
+
+        # Combined filters + date range + pagination
+        res_filtered = client.get(
+            "/api/transactions/paginated",
+            params={
+                "search": "SameDay",
+                "type": "expense",
+                "category": "Groceries",
+                "start_date": "2026-10-20",
+                "end_date": "2026-10-20",
+                "limit": 2,
+                "offset": 2,
+            },
+        )
+        assert res_filtered.status_code == 200
+        filtered_body = res_filtered.json()
+        assert filtered_body["total"] == 5
+        assert filtered_body["limit"] == 2
+        assert filtered_body["offset"] == 2
+        assert filtered_body["has_more"] is True
+        assert [tx["id"] for tx in filtered_body["items"]] == [
+            same_date_ids[2],
+            same_date_ids[1],
+        ]
+
+        # SQL query-count checks: <=2 queries for populated page, 1 query (COUNT only) for beyond-end/empty
+        executed_sql = []
+
+        def on_sql(conn, cursor, statement, parameters, context, executemany):
+            executed_sql.append(statement)
+
+        with TestingSessionLocal() as db:
+            bind_engine = db.get_bind()
+            event.listen(bind_engine, "before_cursor_execute", on_sql)
+            try:
+                executed_sql.clear()
+                page_ok = crud.get_transactions_paginated(db, limit=3, offset=0)
+                assert len(page_ok["items"]) == 3
+                assert len(executed_sql) == 2
+                assert "count(" in executed_sql[0].lower()
+                assert "limit" in executed_sql[1].lower()
+
+                # Exact end offset == total skips item SELECT completely
+                executed_sql.clear()
+                res_at_end = client.get(
+                    "/api/transactions/paginated", params={"limit": 3, "offset": 12}
+                )
+                assert res_at_end.status_code == 200
+                at_end = res_at_end.json()
+                assert at_end["items"] == []
+                assert at_end["total"] == 12
+                assert at_end["has_more"] is False
+                assert len(executed_sql) == 1
+                assert "count(" in executed_sql[0].lower()
+
+                # Empty filter match skips item SELECT completely
+                executed_sql.clear()
+                res_empty = client.get(
+                    "/api/transactions/paginated",
+                    params={"start_date": "2028-01-01", "end_date": "2028-01-31"},
+                )
+                assert res_empty.status_code == 200
+                empty_body = res_empty.json()
+                assert empty_body == {
+                    "items": [],
+                    "total": 0,
+                    "limit": 50,
+                    "offset": 0,
+                    "has_more": False,
+                }
+                assert len(executed_sql) == 1
+            finally:
+                event.remove(bind_engine, "before_cursor_execute", on_sql)
+
+        print("[PASS] Verified multi-page traversal, stable ordering, combined filters, and SQL query bounds")
+
+
+def test_sql_level_category_deduplication_and_efficiency():
+    with isolated_test_client() as (client, TestingSessionLocal):
+        # Insert 45 transactions across default categories and 2 custom categories with mixed casing
+        for idx in range(15):
+            r1 = client.post(
+                "/api/transactions",
+                json={
+                    "title": f"Default Lower {idx}",
+                    "amount": 50.0,
+                    "type": "expense",
+                    "category": "groceries",
+                    "date": "2026-10-12",
+                },
+            )
+            assert r1.status_code == 201
+
+            r2 = client.post(
+                "/api/transactions",
+                json={
+                    "title": f"Pet Expense {idx}",
+                    "amount": 75.0,
+                    "type": "expense",
+                    "category": "Pet Care" if idx == 0 else "pet care",
+                    "date": "2026-10-13",
+                },
+            )
+            assert r2.status_code == 201
+
+            r3 = client.post(
+                "/api/transactions",
+                json={
+                    "title": f"Hobby Item {idx}",
+                    "amount": 25.0,
+                    "type": "expense",
+                    "category": "ArtSupplies" if idx == 0 else "artsupplies",
+                    "date": "2026-10-14",
+                },
+            )
+            assert r3.status_code == 201
+
+        executed_sql = []
+
+        def on_sql(conn, cursor, statement, parameters, context, executemany):
+            executed_sql.append(statement)
+
+        with TestingSessionLocal() as db:
+            bind_engine = db.get_bind()
+            event.listen(bind_engine, "before_cursor_execute", on_sql)
+            try:
+                categories = crud.get_categories(db)
+            finally:
+                event.remove(bind_engine, "before_cursor_execute", on_sql)
+
+        # Executes a single GROUP BY + MIN(id) SQL statement instead of scanning all N rows into Python
+        assert len(executed_sql) == 1
+        sql_lower = executed_sql[0].lower()
+        assert "group by" in sql_lower
+        assert "min(" in sql_lower
+
+        # Default categories remain canonical; custom categories preserve MIN(id) first-seen casing
+        assert categories[:len(crud.DEFAULT_CATEGORIES)] == crud.DEFAULT_CATEGORIES
+        assert categories[len(crud.DEFAULT_CATEGORIES):] == ["ArtSupplies", "Pet Care"]
+
+        res_cats = client.get("/api/categories")
+        assert res_cats.status_code == 200
+        assert res_cats.json() == categories
+        print("[PASS] Verified SQL-level get_categories() deduplication and first-seen casing")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1195,4 +1485,7 @@ if __name__ == "__main__":
     test_get_summary_does_not_hydrate_all_transactions()
     test_date_range_filtering_transactions_and_summary()
     test_date_range_validation_errors()
+    test_pagination_offset_without_limit_and_validation()
+    test_paginated_transactions_traversal_ordering_and_sql_efficiency()
+    test_sql_level_category_deduplication_and_efficiency()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
