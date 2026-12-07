@@ -521,6 +521,193 @@ def test_crud_rollback_on_database_error():
             db.close()
 
 
+def test_transaction_type_query_validation():
+    with isolated_test_client() as (client, TestingSessionLocal):
+        # Valid type filters
+        res_income = client.get("/api/transactions", params={"type": "income"})
+        assert res_income.status_code == 200
+        income_rows = res_income.json()
+        assert len(income_rows) >= 1
+        assert all(row["type"] == "income" for row in income_rows)
+
+        res_expense = client.get("/api/transactions", params={"type": "expense"})
+        assert res_expense.status_code == 200
+        expense_rows = res_expense.json()
+        assert len(expense_rows) >= 1
+        assert all(row["type"] == "expense" for row in expense_rows)
+
+        # Invalid, empty, uppercase, and unsupported values must return HTTP 422
+        for bad_type in ["invalid", "transfer", "INCOME", "Expense", ""]:
+            bad_res = client.get("/api/transactions", params={"type": bad_type})
+            _assert_valid_422_json(bad_res, f"GET ?type={bad_type!r}")
+
+        # Defensive guard for direct Python CRUD callers
+        db = TestingSessionLocal()
+        try:
+            for bad_type in ["invalid", "INCOME", ""]:
+                with pytest.raises(ValueError):
+                    crud.get_transactions(db, type=bad_type)
+        finally:
+            db.close()
+        print("[PASS] Strict transaction type query validation verified")
+
+
+def test_search_and_category_like_wildcard_escaping():
+    with isolated_test_client() as (client, _):
+        baseline_count = len(client.get("/api/transactions").json())
+
+        samples = [
+            {
+                "title": "100% Cashback",
+                "amount": 200.0,
+                "type": "income",
+                "category": "Other",
+                "date": "2026-10-15",
+                "description": "promo",
+            },
+            {
+                "title": "Sub_Total Fee",
+                "amount": 50.0,
+                "type": "expense",
+                "category": "Other",
+                "date": "2026-10-15",
+                "description": "line_item",
+            },
+            {
+                "title": r"Path\Backup",
+                "amount": 75.0,
+                "type": "expense",
+                "category": "Other",
+                "date": "2026-10-15",
+                "description": r"dir\file",
+            },
+            {
+                "title": "100% Cat",
+                "amount": 120.0,
+                "type": "income",
+                "category": "50%_Bonus",
+                "date": "2026-10-15",
+                "description": "wild",
+            },
+        ]
+        for item in samples:
+            r = client.post("/api/transactions", json=item)
+            assert r.status_code == 201, r.text
+
+        # Literal '%' search must match only rows containing '%'
+        pct_rows = client.get("/api/transactions", params={"search": "%"}).json()
+        assert {row["title"] for row in pct_rows} == {"100% Cashback", "100% Cat"}
+
+        # Literal '_' search must match only rows containing '_'
+        underscore_rows = client.get("/api/transactions", params={"search": "_"}).json()
+        assert {row["title"] for row in underscore_rows} == {"Sub_Total Fee", "100% Cat"}
+
+        # Literal '\' search must match only rows containing '\'
+        slash_rows = client.get("/api/transactions", params={"search": "\\"}).json()
+        assert {row["title"] for row in slash_rows} == {r"Path\Backup"}
+
+        # Whitespace-only search acts as no search filter
+        ws_rows = client.get("/api/transactions", params={"search": "   "}).json()
+        assert len(ws_rows) == baseline_count + len(samples)
+
+        # Literal wildcard category filters must not act as wildcards
+        assert client.get("/api/transactions", params={"category": "%"}).json() == []
+        assert client.get("/api/transactions", params={"category": "_"}).json() == []
+        exact_cat = client.get("/api/transactions", params={"category": "50%_Bonus"}).json()
+        assert [row["title"] for row in exact_cat] == ["100% Cat"]
+        print("[PASS] SQLite LIKE wildcard escaping and whitespace search tests passed")
+
+
+def test_case_insensitive_category_grouping_and_listing():
+    with isolated_test_client() as (client, _):
+        extra_txs = [
+            {
+                "title": "Cafe Lunch",
+                "amount": 1200.0,
+                "type": "expense",
+                "category": "food & dining",
+                "date": "2026-10-16",
+            },
+            {
+                "title": "Corner Mart",
+                "amount": 350.0,
+                "type": "expense",
+                "category": "GROCERIES",
+                "date": "2026-10-16",
+            },
+            {
+                "title": "Morning Latte",
+                "amount": 150.0,
+                "type": "expense",
+                "category": "Coffee Shop",
+                "date": "2026-10-16",
+            },
+            {
+                "title": "Afternoon Espresso",
+                "amount": 250.0,
+                "type": "expense",
+                "category": "coffee shop",
+                "date": "2026-10-17",
+            },
+            {
+                "title": "Weekend Gig",
+                "amount": 500.0,
+                "type": "income",
+                "category": "Side Hustle",
+                "date": "2026-10-17",
+            },
+            {
+                "title": "Gig Supplies",
+                "amount": 100.0,
+                "type": "expense",
+                "category": "side hustle",
+                "date": "2026-10-18",
+            },
+        ]
+        for tx in extra_txs:
+            r = client.post("/api/transactions", json=tx)
+            assert r.status_code == 201, r.text
+
+        summary = client.get("/api/summary").json()
+        # Seed expenses = 34720.0; new expenses = 1200 + 350 + 150 + 250 + 100 = 2050.0
+        assert summary["total_expenses"] == 36770.0
+        breakdown_by_cat = {item["category"]: item for item in summary["category_breakdown"]}
+
+        # Canonical default category casing preserved and merged
+        assert "food & dining" not in breakdown_by_cat
+        assert "GROCERIES" not in breakdown_by_cat
+        assert breakdown_by_cat["Food & Dining"]["amount"] == 4000.0
+        assert breakdown_by_cat["Food & Dining"]["count"] == 2
+        assert breakdown_by_cat["Food & Dining"]["percentage"] == round(4000.0 / 36770.0 * 100, 1)
+
+        assert breakdown_by_cat["Groceries"]["amount"] == 5000.0
+        assert breakdown_by_cat["Groceries"]["count"] == 2
+        assert breakdown_by_cat["Groceries"]["percentage"] == round(5000.0 / 36770.0 * 100, 1)
+
+        # Custom categories merged with first-seen trimmed label retained
+        assert "coffee shop" not in breakdown_by_cat
+        assert breakdown_by_cat["Coffee Shop"]["amount"] == 400.0
+        assert breakdown_by_cat["Coffee Shop"]["count"] == 2
+        assert breakdown_by_cat["Coffee Shop"]["percentage"] == round(400.0 / 36770.0 * 100, 1)
+
+        assert "side hustle" not in breakdown_by_cat
+        assert breakdown_by_cat["Side Hustle"]["amount"] == 100.0
+        assert breakdown_by_cat["Side Hustle"]["count"] == 1
+
+        # Category listing: default categories first, followed by sorted deduplicated custom categories
+        categories = client.get("/api/categories").json()
+        assert categories[:len(crud.DEFAULT_CATEGORIES)] == crud.DEFAULT_CATEGORIES
+        custom_tail = categories[len(crud.DEFAULT_CATEGORIES):]
+        assert custom_tail == ["Coffee Shop", "Side Hustle"]
+
+        # Transaction filtering matches all case variants consistently
+        food_txs = client.get("/api/transactions", params={"category": "Food & Dining"}).json()
+        assert len(food_txs) == 2
+        coffee_txs = client.get("/api/transactions", params={"category": "Coffee Shop"}).json()
+        assert len(coffee_txs) == 2
+        print("[PASS] Case-insensitive category canonicalization and summary/listing consistency verified")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -530,4 +717,7 @@ if __name__ == "__main__":
     test_partial_update_behavior()
     test_database_level_constraints()
     test_crud_rollback_on_database_error()
+    test_transaction_type_query_validation()
+    test_search_and_category_like_wildcard_escaping()
+    test_case_insensitive_category_grouping_and_listing()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
