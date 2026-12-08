@@ -2,26 +2,35 @@ import { Edit2, Trash2, ArrowUpRight, ArrowDownRight, FileText, Inbox, Repeat, C
 import { formatCurrency, formatDate, getCategoryColor } from '../utils/formatters';
 
 export default function TransactionList({
-  transactions,
+  transactions = [],
   recurringRules = [],
   totalCount = 0,
   pageSize = 15,
   currentOffset = 0,
+  loadedOffset = currentOffset,
   hasMore = false,
   onPageChange,
-  loading,
+  loading = false,
+  isFetching = false,
   onEdit,
   onDelete,
   onOpenAddModal,
 }) {
+  const safeRecurringRules = Array.isArray(recurringRules) ? recurringRules : [];
   const recurringKeys = new Set(
-    (recurringRules || []).map(
-      (r) => `${(r.title || '').trim().toLowerCase()}|${r.type}|${(r.category || '').trim().toLowerCase()}`
+    safeRecurringRules.map(
+      (r) => `${(r?.title || '').trim().toLowerCase()}|${r?.type}|${(r?.category || '').trim().toLowerCase()}`
     )
   );
+  const safePageSize = pageSize > 0 ? pageSize : 15;
+  const displayOffset = Number.isFinite(loadedOffset) ? loadedOffset : currentOffset;
+  const totalPages = Math.max(1, Math.ceil((totalCount || 0) / safePageSize));
+  const currentPage = Math.min(totalPages, Math.floor(displayOffset / safePageSize) + 1);
+  const showPagination = Boolean(onPageChange) && (displayOffset > 0 || currentOffset > 0 || hasMore);
+
   if (loading && transactions.length === 0) {
     return (
-      <div className="table-card">
+      <div className="table-card" aria-busy="true">
         <div className="table-loading-skeleton">
           <div className="skeleton-row"></div>
           <div className="skeleton-row"></div>
@@ -33,7 +42,7 @@ export default function TransactionList({
 
   if (transactions.length === 0) {
     return (
-      <div className="table-card empty-card">
+      <div className="table-card empty-card" aria-busy={isFetching ? 'true' : undefined}>
         <div className="empty-state">
           <Inbox size={48} className="empty-icon" />
           <h4 className="empty-title">No transactions found</h4>
@@ -49,16 +58,21 @@ export default function TransactionList({
   }
 
   return (
-    <div className="table-card">
+    <div className="table-card" aria-busy={isFetching ? 'true' : undefined}>
       <div className="table-header-meta">
         <div>
           <h3 className="section-title">Transactions Ledger</h3>
           <p className="section-subtitle">
             {totalCount > 0
-              ? `Showing ${currentOffset + 1}–${currentOffset + transactions.length} of ${totalCount} record${totalCount === 1 ? '' : 's'}`
+              ? `Showing ${displayOffset + 1}–${displayOffset + transactions.length} of ${totalCount} record${totalCount === 1 ? '' : 's'}`
               : `Showing ${transactions.length} record${transactions.length === 1 ? '' : 's'}`}
           </p>
         </div>
+        {isFetching && (
+          <span className="pagination-loading-status" aria-live="polite">
+            Loading page...
+          </span>
+        )}
       </div>
 
       <div className="table-responsive">
@@ -165,30 +179,38 @@ export default function TransactionList({
         </table>
       </div>
 
-      {onPageChange && (currentOffset > 0 || hasMore) && (
-        <div className="pagination-bar">
+      {showPagination && (
+        <nav className="pagination-bar" aria-label="Transactions pagination">
           <button
             type="button"
             className="btn-secondary btn-sm"
-            disabled={currentOffset <= 0}
-            onClick={() => onPageChange(Math.max(0, currentOffset - pageSize))}
+            disabled={isFetching || displayOffset <= 0}
+            onClick={() => {
+              if (!isFetching && displayOffset > 0) {
+                onPageChange(Math.max(0, displayOffset - safePageSize));
+              }
+            }}
           >
             <ChevronLeft size={15} />
             <span>Previous</span>
           </button>
           <span className="pagination-page-info">
-            Page {Math.floor(currentOffset / pageSize) + 1} of {Math.max(1, Math.ceil(totalCount / pageSize))}
+            Page {currentPage} of {totalPages}
           </span>
           <button
             type="button"
             className="btn-secondary btn-sm"
-            disabled={!hasMore}
-            onClick={() => onPageChange(currentOffset + pageSize)}
+            disabled={isFetching || !hasMore}
+            onClick={() => {
+              if (!isFetching && hasMore) {
+                onPageChange(displayOffset + safePageSize);
+              }
+            }}
           >
             <span>Next</span>
             <ChevronRight size={15} />
           </button>
-        </div>
+        </nav>
       )}
     </div>
   );
