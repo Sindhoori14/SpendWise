@@ -32,8 +32,18 @@ It offers a responsive dashboard styled to manage transactions, monitor spending
    - Frontend form feedback with inline errors and auto-dismissing toast notifications.
 7. **Indian Rupee (₹) Currency Formatting**:
    - Standardized `en-IN` localized formatting (e.g., `₹85,000.00`, `₹4,650.00`).
-8. **Responsive Dashboard UI**:
-   - Clean, modern layout using plain CSS (custom CSS variables, card elevation, modals, and responsive grid).
+8. **Responsive Dashboard UI & Dark Mode**:
+   - Clean, modern layout using plain CSS (custom CSS variables, card elevation, modals, and responsive grid) with persistent Light/Dark theme switching.
+9. **Monthly Budget Limits & Threshold Alerts**:
+   - Set per-category monthly spending caps in ₹, track live utilization progress bars, and receive amber (`≥80%`) / red (`≥100%`) alerts.
+10. **Monthly Cashflow Trend Analytics**:
+    - Compare monthly Income vs. Expenses and Net Savings in Bar or Area chart views.
+11. **CSV & JSON Import / Export**:
+    - Export transactions as CSV or JSON and bulk-import CSV files with per-row Pydantic validation feedback.
+12. **Recurring Transactions & Subscriptions**:
+    - Schedule daily, weekly, monthly, or yearly rules that automatically generate due transactions on startup or manual trigger.
+13. **Date-Range Filtering & Pagination**:
+    - Filter summary metrics and transactions by `start_date` / `end_date` and browse paginated ledger pages.
 
 ---
 
@@ -188,7 +198,8 @@ cd d:\SpendWise
 | `GET` | `/api/health` | Health check and server status |
 | `GET` | `/api/summary` | Net balance, total income, total expenses, category breakdown |
 | `GET` | `/api/trends` | Monthly income, expenses, and net savings trends (`months`) |
-| `GET` | `/api/transactions` | List transactions with `search`, `type`, and `category` filters |
+| `GET` | `/api/transactions` | List transactions with `search`, `type`, `category`, `start_date`, `end_date` filters |
+| `GET` | `/api/transactions/paginated` | Paginated transaction slice (`limit`, `offset`, `total`, `has_more`) |
 | `GET` | `/api/transactions/export` | Download transactions as `csv` or `json` |
 | `POST` | `/api/transactions/import` | Import transactions from a CSV upload with row validation |
 | `POST` | `/api/transactions` | Create a new transaction |
