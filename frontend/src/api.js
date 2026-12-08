@@ -24,10 +24,24 @@ async function handleResponse(response) {
   return response.json();
 }
 
+function appendDateRangeParams(params, startDate, endDate) {
+  const normalizedStart = typeof startDate === 'string' ? startDate.trim() : '';
+  const normalizedEnd = typeof endDate === 'string' ? endDate.trim() : '';
+  if (normalizedStart) params.append('start_date', normalizedStart);
+  if (normalizedEnd) params.append('end_date', normalizedEnd);
+}
+
+function appendTransactionFilterParams(params, { search, type, category, startDate, endDate }) {
+  const normalizedSearch = typeof search === 'string' ? search.trim() : '';
+  if (normalizedSearch) params.append('search', normalizedSearch);
+  if (type && type !== 'all') params.append('type', type);
+  if (category && category !== 'all') params.append('category', category);
+  appendDateRangeParams(params, startDate, endDate);
+}
+
 export async function fetchSummary({ startDate = '', endDate = '', signal } = {}) {
   const params = new URLSearchParams();
-  if (startDate) params.append('start_date', startDate);
-  if (endDate) params.append('end_date', endDate);
+  appendDateRangeParams(params, startDate, endDate);
   const url = `${API_BASE_URL}/summary${params.toString() ? `?${params.toString()}` : ''}`;
   const response = signal ? await fetch(url, { signal }) : await fetch(url);
   return handleResponse(response);
@@ -50,11 +64,7 @@ export async function fetchTransactions({
   signal,
 } = {}) {
   const params = new URLSearchParams();
-  if (search.trim()) params.append('search', search.trim());
-  if (type && type !== 'all') params.append('type', type);
-  if (category && category !== 'all') params.append('category', category);
-  if (startDate) params.append('start_date', startDate);
-  if (endDate) params.append('end_date', endDate);
+  appendTransactionFilterParams(params, { search, type, category, startDate, endDate });
 
   const url = `${API_BASE_URL}/transactions${params.toString() ? `?${params.toString()}` : ''}`;
   const response = signal ? await fetch(url, { signal }) : await fetch(url);
@@ -72,11 +82,7 @@ export async function fetchTransactionsPaginated({
   signal,
 } = {}) {
   const params = new URLSearchParams();
-  if (search.trim()) params.append('search', search.trim());
-  if (type && type !== 'all') params.append('type', type);
-  if (category && category !== 'all') params.append('category', category);
-  if (startDate) params.append('start_date', startDate);
-  if (endDate) params.append('end_date', endDate);
+  appendTransactionFilterParams(params, { search, type, category, startDate, endDate });
   params.append('limit', String(limit));
   params.append('offset', String(offset));
 
