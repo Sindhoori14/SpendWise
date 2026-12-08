@@ -1978,6 +1978,60 @@ def test_recurring_model_and_schemas():
         print("[PASS] Verified RecurringTransaction SQLAlchemy model and Pydantic schemas")
 
 
+def test_recurring_scheduler():
+    assert crud._advance_recurring_date("2027-01-31", "monthly") == "2027-02-28"
+    assert crud._advance_recurring_date("2024-02-29", "yearly") == "2025-02-28"
+    assert crud._advance_recurring_date("2027-03-01", "daily") == "2027-03-02"
+    assert crud._advance_recurring_date("2027-03-01", "weekly") == "2027-03-08"
+
+    with isolated_test_client() as (_, TestingSessionLocal):
+        with TestingSessionLocal() as db:
+            db.add_all([
+                RecurringTransaction(
+                    title="Weekly Gym",
+                    amount=500.0,
+                    type="expense",
+                    category="Personal Care",
+                    frequency="weekly",
+                    next_run_date="2027-05-01",
+                    is_active=True,
+                ),
+                RecurringTransaction(
+                    title="Paused Sub",
+                    amount=199.0,
+                    type="expense",
+                    category="Entertainment",
+                    frequency="monthly",
+                    next_run_date="2027-05-01",
+                    is_active=False,
+                ),
+                RecurringTransaction(
+                    title="Future Sub",
+                    amount=299.0,
+                    type="expense",
+                    category="Entertainment",
+                    frequency="monthly",
+                    next_run_date="2027-06-01",
+                    is_active=True,
+                ),
+            ])
+            db.commit()
+
+            # Process as of 2027-05-15 -> Weekly Gym should run for 05-01, 05-08, 05-15 (3 times)
+            res = crud.process_due_recurring_transactions(db, as_of_date="2027-05-15")
+            assert res["processed_rules"] == 1
+            assert res["created_transactions"] == 3
+
+            gym_rule = db.query(RecurringTransaction).filter(RecurringTransaction.title == "Weekly Gym").first()
+            assert gym_rule.next_run_date == "2027-05-22"
+
+            # Re-running same date is idempotent (0 created)
+            res_again = crud.process_due_recurring_transactions(db, as_of_date="2027-05-15")
+            assert res_again["created_transactions"] == 0
+
+        print("[PASS] Verified recurring transaction due-date processor and date advancement")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2005,4 +2059,5 @@ if __name__ == "__main__":
     test_export_endpoint()
     test_import_endpoint()
     test_recurring_model_and_schemas()
+    test_recurring_scheduler()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
