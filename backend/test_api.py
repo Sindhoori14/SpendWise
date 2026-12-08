@@ -1706,6 +1706,44 @@ def test_budget_crud_and_utilization():
         print("[PASS] Verified Budget CRUD endpoints and monthly utilization calculation")
 
 
+def test_monthly_aggregation_crud():
+    with isolated_test_client() as (_, TestingSessionLocal):
+        with TestingSessionLocal() as db:
+            # Clear seeded rows for deterministic aggregation check
+            db.query(Transaction).delete()
+            db.commit()
+            assert crud.get_monthly_trends(db, months=6) == []
+
+            db.add_all([
+                Transaction(title="Jan Salary", amount=50000.0, type="income", category="Salary", date="2027-01-01"),
+                Transaction(title="Jan Rent", amount=15000.0, type="expense", category="Housing & Rent", date="2027-01-05"),
+                Transaction(title="Feb Salary", amount=55000.0, type="income", category="Salary", date="2027-02-01"),
+                Transaction(title="Feb Food", amount=4500.0, type="expense", category="Food & Dining", date="2027-02-10"),
+                Transaction(title="Mar Food", amount=3000.0, type="expense", category="Food & Dining", date="2027-03-12"),
+            ])
+            db.commit()
+
+            trends_all = crud.get_monthly_trends(db, months=6)
+            assert trends_all == [
+                {"month": "2027-01", "total_income": 50000.0, "total_expenses": 15000.0, "net_savings": 35000.0},
+                {"month": "2027-02", "total_income": 55000.0, "total_expenses": 4500.0, "net_savings": 50500.0},
+                {"month": "2027-03", "total_income": 0.0, "total_expenses": 3000.0, "net_savings": -3000.0},
+            ]
+
+            trends_2 = crud.get_monthly_trends(db, months=2)
+            assert [t["month"] for t in trends_2] == ["2027-02", "2027-03"]
+
+            for bad_months in (0, -1, True, 61):
+                raised = False
+                try:
+                    crud.get_monthly_trends(db, months=bad_months)
+                except ValueError:
+                    raised = True
+                assert raised, f"get_monthly_trends should reject months={bad_months!r}"
+
+        print("[PASS] Verified SQL monthly cashflow aggregation in crud.get_monthly_trends()")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1727,4 +1765,5 @@ if __name__ == "__main__":
     test_sql_level_category_deduplication_and_efficiency()
     test_budget_model_and_schemas()
     test_budget_crud_and_utilization()
+    test_monthly_aggregation_crud()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
