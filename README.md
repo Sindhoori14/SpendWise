@@ -75,6 +75,7 @@ SpendWise/
         │   ├── TransactionModal.jsx # Add / Edit transaction dialog
         │   ├── BudgetModal.jsx      # Monthly category budget caps modal
         │   ├── ImportModal.jsx      # CSV transaction import modal with row errors
+        │   ├── RecurringModal.jsx   # Recurring bills and subscriptions manager
         │   ├── DeleteModal.jsx      # Confirmation dialog for safe deletion
         │   └── Toast.jsx            # Toast alerts for success and error messages
         └── utils/
