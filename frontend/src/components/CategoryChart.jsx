@@ -11,7 +11,7 @@ import {
   YAxis,
   CartesianGrid,
 } from 'recharts';
-import { PieChart as PieIcon, BarChart3, Inbox, Target } from 'lucide-react';
+import { PieChart as PieIcon, BarChart3, Inbox, Target, AlertTriangle } from 'lucide-react';
 import { formatCurrency, getCategoryColor } from '../utils/formatters';
 
 // Custom Tooltip for Charts
@@ -202,20 +202,42 @@ export default function CategoryChart({
             <div className="budget-progress-list">
               {budgets.map((budget) => {
                 const pct = Math.min(budget.utilization_percentage, 100);
+                const isExceeded = budget.utilization_percentage >= 100;
+                const isWarning = budget.utilization_percentage >= 80 && !isExceeded;
+                const barClass = isExceeded
+                  ? 'budget-bar-danger'
+                  : isWarning
+                    ? 'budget-bar-warning'
+                    : 'budget-bar-default';
+                const badgeClass = isExceeded
+                  ? 'budget-pct-danger'
+                  : isWarning
+                    ? 'budget-pct-warning'
+                    : '';
+
                 return (
                   <div key={budget.id} className="budget-progress-item">
                     <div className="budget-progress-meta">
-                      <span className="budget-cat-name">{budget.category}</span>
+                      <span className="budget-cat-name">
+                        {budget.category}
+                        {(isExceeded || isWarning) && (
+                          <AlertTriangle
+                            size={13}
+                            className={`budget-alert-icon ${isExceeded ? 'danger' : 'warning'}`}
+                            title={isExceeded ? 'Budget exceeded' : 'Approaching budget limit (≥80%)'}
+                          />
+                        )}
+                      </span>
                       <span className="budget-amounts">
                         {formatCurrency(budget.spent)} / {formatCurrency(budget.monthly_limit)}
-                        <span className="budget-pct-badge">
+                        <span className={`budget-pct-badge ${badgeClass}`}>
                           {budget.utilization_percentage}%
                         </span>
                       </span>
                     </div>
                     <div className="legend-progress-track">
                       <div
-                        className="legend-progress-bar budget-bar-default"
+                        className={`legend-progress-bar ${barClass}`}
                         style={{ width: `${pct}%` }}
                       ></div>
                     </div>
