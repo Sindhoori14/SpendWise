@@ -24,13 +24,27 @@ async function handleResponse(response) {
   return response.json();
 }
 
-function buildTransactionFilterParams({ search = '', type = '', category = '' } = {}) {
+function appendDateRangeParams(params, { startDate = '', endDate = '' } = {}) {
+  const cleanStart = typeof startDate === 'string' ? startDate.trim() : '';
+  const cleanEnd = typeof endDate === 'string' ? endDate.trim() : '';
+  if (cleanStart) params.append('start_date', cleanStart);
+  if (cleanEnd) params.append('end_date', cleanEnd);
+  return params;
+}
+
+function buildTransactionFilterParams({
+  search = '',
+  type = '',
+  category = '',
+  startDate = '',
+  endDate = '',
+} = {}) {
   const params = new URLSearchParams();
   const trimmedSearch = typeof search === 'string' ? search.trim() : '';
   if (trimmedSearch) params.append('search', trimmedSearch);
   if (type && type !== 'all') params.append('type', type);
   if (category && category !== 'all') params.append('category', category);
-  return params;
+  return appendDateRangeParams(params, { startDate, endDate });
 }
 
 async function fetchWithOptionalSignal(url, signal) {
@@ -38,12 +52,22 @@ async function fetchWithOptionalSignal(url, signal) {
   return handleResponse(response);
 }
 
-export async function fetchSummary({ signal } = {}) {
-  return fetchWithOptionalSignal(`${API_BASE_URL}/summary`, signal);
+export async function fetchSummary({ startDate = '', endDate = '', signal } = {}) {
+  const params = appendDateRangeParams(new URLSearchParams(), { startDate, endDate });
+  const queryString = params.toString();
+  const url = `${API_BASE_URL}/summary${queryString ? `?${queryString}` : ''}`;
+  return fetchWithOptionalSignal(url, signal);
 }
 
-export async function fetchTransactions({ search = '', type = '', category = '', signal } = {}) {
-  const params = buildTransactionFilterParams({ search, type, category });
+export async function fetchTransactions({
+  search = '',
+  type = '',
+  category = '',
+  startDate = '',
+  endDate = '',
+  signal,
+} = {}) {
+  const params = buildTransactionFilterParams({ search, type, category, startDate, endDate });
   const queryString = params.toString();
   const url = `${API_BASE_URL}/transactions${queryString ? `?${queryString}` : ''}`;
   return fetchWithOptionalSignal(url, signal);
@@ -53,11 +77,13 @@ export async function fetchPaginatedTransactions({
   search = '',
   type = '',
   category = '',
+  startDate = '',
+  endDate = '',
   limit,
   offset,
   signal,
 } = {}) {
-  const params = buildTransactionFilterParams({ search, type, category });
+  const params = buildTransactionFilterParams({ search, type, category, startDate, endDate });
   if (limit !== undefined && limit !== null && limit !== '') {
     params.append('limit', String(limit));
   }

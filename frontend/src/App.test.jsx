@@ -3,6 +3,18 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import App from './App';
 
 let latestTransactionListProps = null;
+let latestFilterBarProps = null;
+
+vi.mock('./components/FilterBar', async () => {
+  const actual = await vi.importActual('./components/FilterBar');
+  const RealFilterBar = actual.default;
+  return {
+    default: function FilterBarSpy(props) {
+      latestFilterBarProps = props;
+      return <RealFilterBar {...props} />;
+    },
+  };
+});
 
 vi.mock('./components/TransactionList', async () => {
   const actual = await vi.importActual('./components/TransactionList');
@@ -91,6 +103,7 @@ describe('App fetch lifecycle, pagination state & performance', () => {
 
   beforeEach(() => {
     latestTransactionListProps = null;
+    latestFilterBarProps = null;
     globalThis.ResizeObserver = class {
       observe() {}
       unobserve() {}
@@ -714,6 +727,367 @@ describe('App fetch lifecycle, pagination state & performance', () => {
       expect(latestTransactionListProps.offset).toBe(0);
       expect(latestTransactionListProps.total).toBe(50);
       expect(screen.getByText('Recovered Page 1 Item')).toBeInTheDocument();
+    });
+  });
+
+  it('synchronizes valid date ranges across summary and paginated transactions without refetching categories, resets offset, and supports combined filters', async () => {
+    const octSummary = {
+      total_income: 85000,
+      total_expenses: 22000,
+      balance: 63000,
+      transaction_count: 2,
+      income_count: 1,
+      expense_count: 1,
+      category_breakdown: [
+        { category: 'Groceries', amount: 22000, percentage: 100.0, count: 1, type: 'expense' },
+      ],
+    };
+    const emptySummary = {
+      total_income: 0,
+      total_expenses: 0,
+      balance: 0,
+      transaction_count: 0,
+      income_count: 0,
+      expense_count: 0,
+      category_breakdown: [],
+    };
+    const octTx = {
+      id: 401,
+      title: 'October Rent',
+      amount: 22000,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-05',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url) => {
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/summary?start_date=2026-10-01') return jsonResponse(octSummary);
+      if (url === '/api/summary?start_date=2026-10-01&end_date=2026-10-31') return jsonResponse(octSummary);
+      if (url === '/api/summary?start_date=2027-01-01&end_date=2027-01-31') return jsonResponse(emptySummary);
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([MOCK_TRANSACTIONS[0]], { total: 51, limit: 50, offset: 0, hasMore: true }));
+      }
+      if (url === '/api/transactions/paginated?limit=50&offset=50') {
+        return jsonResponse(paginatedPayload([MOCK_TRANSACTIONS[1]], { total: 51, limit: 50, offset: 50, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?start_date=2026-10-01&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?start_date=2026-10-01&end_date=2026-10-31&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?type=expense&start_date=2026-10-01&end_date=2026-10-31&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?start_date=2027-01-01&end_date=2027-01-31&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([], { total: 0, limit: 50, offset: 0, hasMore: false }));
+      }
+      return jsonResponse(paginatedPayload([]));
+    });
+
+    render(<App />);
+    await screen.findByText('Monthly Salary');
+    expect(globalThis.fetch.mock.calls.filter((c) => c[0] === '/api/summary')).toHaveLength(1);
+    expect(globalThis.fetch.mock.calls.filter((c) => c[0] === '/api/categories')).toHaveLength(1);
+
+    // Move to page 2 first, then apply startDate -> resets offset to 0 without wasted offset=50 request
+    await act(async () => {
+      latestTransactionListProps.onNextPage();
+    });
+    expect(await screen.findByText('Supermarket Groceries')).toBeInTheDocument();
+    expect(latestTransactionListProps.offset).toBe(50);
+
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-01');
+    });
+
+    expect(await screen.findByText('October Rent')).toBeInTheDocument();
+    expect(screen.getByText('₹63,000.00')).toBeInTheDocument();
+    expect(latestTransactionListProps.offset).toBe(0);
+    expect(
+      globalThis.fetch.mock.calls.some(
+        (c) => c[0] === '/api/transactions/paginated?start_date=2026-10-01&limit=50&offset=50'
+      )
+    ).toBe(false);
+    // Date filter changes must NOT refetch categories
+    expect(globalThis.fetch.mock.calls.filter((c) => c[0] === '/api/categories')).toHaveLength(1);
+
+    // Apply endDate and then type filter (type filter must NOT refetch summary or categories)
+    await act(async () => {
+      latestFilterBarProps.onEndDateChange('2026-10-31');
+    });
+    await waitFor(() => {
+      expect(
+        globalThis.fetch.mock.calls.some(
+          (c) => c[0] === '/api/summary?start_date=2026-10-01&end_date=2026-10-31'
+        )
+      ).toBe(true);
+    });
+    const summaryCallsBeforeType = globalThis.fetch.mock.calls.filter((c) =>
+      c[0].startsWith('/api/summary')
+    ).length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));
+    await waitFor(() => {
+      expect(
+        globalThis.fetch.mock.calls.some(
+          (c) =>
+            c[0] ===
+            '/api/transactions/paginated?type=expense&start_date=2026-10-01&end_date=2026-10-31&limit=50&offset=0'
+        )
+      ).toBe(true);
+    });
+    expect(
+      globalThis.fetch.mock.calls.filter((c) => c[0].startsWith('/api/summary'))
+    ).toHaveLength(summaryCallsBeforeType);
+    expect(globalThis.fetch.mock.calls.filter((c) => c[0] === '/api/categories')).toHaveLength(1);
+
+    // Reset expenses filter back to All and check empty non-matching date range
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    await act(async () => {
+      latestFilterBarProps.onEndDateChange('2027-01-31');
+    });
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2027-01-01');
+    });
+
+    expect(await screen.findByText('No transactions found')).toBeInTheDocument();
+    expect(screen.getByText('No expense data available')).toBeInTheDocument();
+    expect(screen.getAllByText('₹0.00')).toHaveLength(3);
+  });
+
+  it('rejects invalid dates and inverted ranges without calling API and preserves last valid data until fixed or reset', async () => {
+    const octSummary = {
+      total_income: 50000,
+      total_expenses: 10000,
+      balance: 40000,
+      transaction_count: 1,
+      income_count: 1,
+      expense_count: 0,
+      category_breakdown: [],
+    };
+    const octTx = {
+      id: 410,
+      title: 'Valid Period Tx',
+      amount: 50000,
+      type: 'income',
+      category: 'Salary',
+      date: '2026-10-10',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url) => {
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/summary?start_date=2026-10-01&end_date=2026-10-15') {
+        return jsonResponse(octSummary);
+      }
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return jsonResponse(paginatedPayload(MOCK_TRANSACTIONS));
+      }
+      if (url === '/api/transactions/paginated?start_date=2026-10-01&end_date=2026-10-15&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      return jsonResponse(paginatedPayload([]));
+    });
+
+    render(<App />);
+    await screen.findByText('Monthly Salary');
+
+    // Establish valid date window first
+    await act(async () => {
+      latestFilterBarProps.onEndDateChange('2026-10-15');
+    });
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-01');
+    });
+    expect(await screen.findByText('Valid Period Tx')).toBeInTheDocument();
+    expect(screen.getByText('₹40,000.00')).toBeInTheDocument();
+
+    const callsAfterValidRange = globalThis.fetch.mock.calls.length;
+
+    // Invalid calendar date (2026-02-30) sets validation error and makes zero API requests
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-02-30');
+    });
+    expect(latestFilterBarProps.dateRangeError).toBe('Start date must be a valid YYYY-MM-DD date.');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(callsAfterValidRange);
+    expect(screen.getByText('Valid Period Tx')).toBeInTheDocument();
+    expect(screen.getByText('₹40,000.00')).toBeInTheDocument();
+    expect(screen.queryByText('Backend Connection Issue')).not.toBeInTheDocument();
+
+    // Inverted range (2026-10-20 > 2026-10-15) sets ordering error and makes zero API requests
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-20');
+    });
+    expect(latestFilterBarProps.dateRangeError).toBe('Start date cannot be later than end date.');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(callsAfterValidRange);
+    expect(screen.getByText('Valid Period Tx')).toBeInTheDocument();
+
+    // Reset clears dates + validation error and restores unfiltered all-time data
+    await act(async () => {
+      latestFilterBarProps.onResetFilters();
+    });
+    expect(await screen.findByText('Monthly Salary')).toBeInTheDocument();
+    expect(screen.getByText('₹75,280.00')).toBeInTheDocument();
+    expect(latestFilterBarProps.startDate).toBe('');
+    expect(latestFilterBarProps.endDate).toBe('');
+    expect(latestFilterBarProps.dateRangeError).toBeNull();
+  });
+
+  it('aborts superseded summary requests and preserves active date range across refresh, create, and delete', async () => {
+    const slowSummaryDeferred = deferred();
+    const fastSummaryDeferred = deferred();
+    const capturedSummarySignals = [];
+
+    const octTx = {
+      id: 501,
+      title: 'Oct Active Expense',
+      amount: 2000,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-12',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url, options) => {
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/summary?start_date=2026-10-01') {
+        capturedSummarySignals.push(options?.signal);
+        return slowSummaryDeferred.promise;
+      }
+      if (url === '/api/summary?start_date=2026-10-10') {
+        capturedSummarySignals.push(options?.signal);
+        return fastSummaryDeferred.promise;
+      }
+      if (url === '/api/transactions' && options?.method === 'POST') {
+        return jsonResponse({ id: 502, title: 'Created In Range', amount: 500, type: 'expense', category: 'Groceries', date: '2026-10-13' }, 201);
+      }
+      if (url === '/api/transactions/501' && options?.method === 'DELETE') {
+        return jsonResponse({ message: 'Transaction deleted successfully', id: 501 });
+      }
+      if (url.startsWith('/api/transactions/paginated')) {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      return jsonResponse({});
+    });
+
+    render(<App />);
+    await screen.findByText('Oct Active Expense');
+
+    // Trigger slow summary request, then immediately supersede with a newer startDate
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-01');
+    });
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-10');
+    });
+
+    expect(capturedSummarySignals).toHaveLength(2);
+    expect(capturedSummarySignals[0].aborted).toBe(true);
+    expect(capturedSummarySignals[1].aborted).toBe(false);
+
+    await act(async () => {
+      fastSummaryDeferred.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          total_income: 30000,
+          total_expenses: 2000,
+          balance: 28000,
+          transaction_count: 1,
+          income_count: 0,
+          expense_count: 1,
+          category_breakdown: [],
+        }),
+      });
+    });
+    expect(await screen.findByText('₹28,000.00')).toBeInTheDocument();
+
+    // Late stale summary response must not overwrite ₹28,000.00
+    await act(async () => {
+      slowSummaryDeferred.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          total_income: 99999,
+          total_expenses: 0,
+          balance: 99999,
+          transaction_count: 1,
+          income_count: 1,
+          expense_count: 0,
+          category_breakdown: [],
+        }),
+      });
+    });
+    expect(screen.getByText('₹28,000.00')).toBeInTheDocument();
+    expect(screen.queryByText('₹99,999.00')).not.toBeInTheDocument();
+
+    // Refresh preserves start_date=2026-10-10 on both summary and paginated transactions
+    globalThis.fetch.mockImplementation((url, options) => {
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url.startsWith('/api/summary')) {
+        return jsonResponse({
+          total_income: 30000,
+          total_expenses: 2000,
+          balance: 28000,
+          transaction_count: 1,
+          income_count: 0,
+          expense_count: 1,
+          category_breakdown: [],
+        });
+      }
+      if (url === '/api/transactions' && options?.method === 'POST') {
+        return jsonResponse({ id: 502, title: 'Created In Range', amount: 500, type: 'expense', category: 'Groceries', date: '2026-10-13' }, 201);
+      }
+      if (url === '/api/transactions/501' && options?.method === 'DELETE') {
+        return jsonResponse({ message: 'Transaction deleted successfully', id: 501 });
+      }
+      if (url.startsWith('/api/transactions/paginated')) {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      return jsonResponse({});
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Refresh data'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(globalThis.fetch.mock.calls.some((c) => c[0] === '/api/summary?start_date=2026-10-10')).toBe(true);
+    expect(
+      globalThis.fetch.mock.calls.some(
+        (c) => c[0] === '/api/transactions/paginated?start_date=2026-10-10&limit=50&offset=0'
+      )
+    ).toBe(true);
+
+    // Create transaction preserves start_date=2026-10-10 during post-save refresh
+    const callsBeforeCreate = globalThis.fetch.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Add Transaction' }));
+    fireEvent.change(screen.getByLabelText(/Title/i), { target: { value: 'Created In Range' } });
+    fireEvent.change(screen.getByLabelText(/Amount/i), { target: { value: '500' } });
+    fireEvent.change(screen.getByLabelText(/Date/i), { target: { value: '2026-10-13' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Transaction/i }));
+
+    await waitFor(() => {
+      const postCreateUrls = globalThis.fetch.mock.calls.slice(callsBeforeCreate).map((c) => c[0]);
+      expect(postCreateUrls).toContain('/api/summary?start_date=2026-10-10');
+      expect(postCreateUrls).toContain('/api/transactions/paginated?start_date=2026-10-10&limit=50&offset=0');
+    });
+
+    // Delete transaction preserves start_date=2026-10-10 during post-delete refresh
+    const callsBeforeDelete = globalThis.fetch.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Oct Active Expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Delete Permanently/i }));
+
+    await waitFor(() => {
+      const postDeleteUrls = globalThis.fetch.mock.calls.slice(callsBeforeDelete).map((c) => c[0]);
+      expect(postDeleteUrls).toContain('/api/summary?start_date=2026-10-10');
+      expect(postDeleteUrls).toContain('/api/transactions/paginated?start_date=2026-10-10&limit=50&offset=0');
     });
   });
 

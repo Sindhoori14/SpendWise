@@ -12,7 +12,22 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { PieChart as PieIcon, BarChart3, Inbox } from 'lucide-react';
-import { formatCurrency, getCategoryColor } from '../utils/formatters';
+import { formatCurrency, formatDate, getCategoryColor } from '../utils/formatters';
+
+function getPeriodLabel(startDate, endDate) {
+  if (startDate && endDate) {
+    return startDate === endDate
+      ? formatDate(startDate)
+      : `${formatDate(startDate)} – ${formatDate(endDate)}`;
+  }
+  if (startDate) {
+    return `From ${formatDate(startDate)}`;
+  }
+  if (endDate) {
+    return `Up to ${formatDate(endDate)}`;
+  }
+  return null;
+}
 
 // Custom Tooltip for Charts
 function CustomChartTooltip({ active, payload }) {
@@ -31,17 +46,27 @@ function CustomChartTooltip({ active, payload }) {
   return null;
 }
 
-export default function CategoryChart({ categoryBreakdown, totalExpenses }) {
+export default function CategoryChart({
+  categoryBreakdown,
+  totalExpenses,
+  startDate = '',
+  endDate = '',
+}) {
   const [chartType, setChartType] = useState('pie'); // 'pie' or 'bar'
 
   const hasData = categoryBreakdown && categoryBreakdown.length > 0 && totalExpenses > 0;
+  const periodLabel = getPeriodLabel(startDate, endDate);
 
   return (
     <div className="chart-card">
       <div className="chart-card-header">
         <div>
           <h3 className="chart-title">Spending by Category</h3>
-          <p className="chart-subtitle">Breakdown of total expense distribution</p>
+          <p className="chart-subtitle">
+            {periodLabel
+              ? `Expense distribution (${periodLabel})`
+              : 'Breakdown of total expense distribution'}
+          </p>
         </div>
 
         {hasData && (

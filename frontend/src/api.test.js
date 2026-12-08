@@ -197,6 +197,63 @@ describe('api client', () => {
     );
   });
 
+  it('serializes startDate and endDate consistently across summary, list, and paginated APIs', async () => {
+    const api = await import('./api');
+    const controller = new AbortController();
+
+    globalThis.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({}),
+    });
+
+    // fetchSummary without dates still hits exact /api/summary
+    await api.fetchSummary();
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/summary');
+
+    // Start-only
+    await api.fetchSummary({ startDate: ' 2026-10-01 ', signal: controller.signal });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      '/api/summary?start_date=2026-10-01',
+      { signal: controller.signal }
+    );
+
+    // End-only
+    await api.fetchTransactions({ endDate: '2026-10-31' });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      '/api/transactions?end_date=2026-10-31'
+    );
+
+    // Combined dates + filters + explicit offset=0 + signal
+    await api.fetchPaginatedTransactions({
+      search: 'rent',
+      type: 'expense',
+      category: 'Housing & Rent',
+      startDate: '2026-10-01',
+      endDate: '2026-10-31',
+      limit: 50,
+      offset: 0,
+      signal: controller.signal,
+    });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      '/api/transactions/paginated?search=rent&type=expense&category=Housing+%26+Rent&start_date=2026-10-01&end_date=2026-10-31&limit=50&offset=0',
+      { signal: controller.signal }
+    );
+
+    // Blank, whitespace-only, null, and undefined date values are omitted cleanly
+    await api.fetchSummary({ startDate: '   ', endDate: null });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/summary');
+
+    await api.fetchPaginatedTransactions({
+      startDate: '',
+      endDate: undefined,
+      limit: 50,
+      offset: 0,
+    });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      '/api/transactions/paginated?limit=50&offset=0'
+    );
+  });
+
   it('fetches paginated transactions with optional filter/pagination params and handles errors', async () => {
     const api = await import('./api');
     const paginatedPayload = {

@@ -19,6 +19,57 @@ import { AlertCircle, RefreshCw } from 'lucide-react';
 
 const SEARCH_DEBOUNCE_MS = 250;
 const DEFAULT_PAGE_LIMIT = 50;
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoCalendarDate(value) {
+  if (typeof value !== 'string' || !ISO_DATE_REGEX.test(value)) {
+    return false;
+  }
+  const [year, month, day] = value.split('-').map(Number);
+  const parsed = new Date(year, month - 1, day);
+  return (
+    parsed.getFullYear() === year &&
+    parsed.getMonth() === month - 1 &&
+    parsed.getDate() === day
+  );
+}
+
+function validateDateRange(startValue, endValue) {
+  const cleanStart = typeof startValue === 'string' ? startValue.trim() : '';
+  const cleanEnd = typeof endValue === 'string' ? endValue.trim() : '';
+
+  if (cleanStart && !isValidIsoCalendarDate(cleanStart)) {
+    return {
+      valid: false,
+      startDate: cleanStart,
+      endDate: cleanEnd,
+      error: 'Start date must be a valid YYYY-MM-DD date.',
+    };
+  }
+  if (cleanEnd && !isValidIsoCalendarDate(cleanEnd)) {
+    return {
+      valid: false,
+      startDate: cleanStart,
+      endDate: cleanEnd,
+      error: 'End date must be a valid YYYY-MM-DD date.',
+    };
+  }
+  if (cleanStart && cleanEnd && cleanStart > cleanEnd) {
+    return {
+      valid: false,
+      startDate: cleanStart,
+      endDate: cleanEnd,
+      error: 'Start date cannot be later than end date.',
+    };
+  }
+
+  return {
+    valid: true,
+    startDate: cleanStart,
+    endDate: cleanEnd,
+    error: null,
+  };
+}
 
 export default function App() {
   const [summary, setSummary] = useState(null);
@@ -30,6 +81,10 @@ export default function App() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedType, setSelectedType] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [appliedDateRange, setAppliedDateRange] = useState({ startDate: '', endDate: '' });
+  const [dateRangeError, setDateRangeError] = useState(null);
 
   // Pagination states
   const [limit] = useState(DEFAULT_PAGE_LIMIT);
@@ -43,7 +98,8 @@ export default function App() {
   const [initialTxLoading, setInitialTxLoading] = useState(true);
   const [isTxFetching, setIsTxFetching] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [dashboardError, setDashboardError] = useState(null);
+  const [summaryError, setSummaryError] = useState(null);
+  const [categoriesError, setCategoriesError] = useState(null);
   const [transactionsError, setTransactionsError] = useState(null);
 
   // Modal states
@@ -56,69 +112,139 @@ export default function App() {
   const [toast, setToast] = useState(null);
 
   // In-flight request cancellation and ordering guards
-  const dashboardAbortRef = useRef(null);
-  const dashboardRequestIdRef = useRef(0);
+  const summaryAbortRef = useRef(null);
+  const summaryRequestIdRef = useRef(0);
+  const categoriesAbortRef = useRef(null);
+  const categoriesRequestIdRef = useRef(0);
   const txAbortRef = useRef(null);
   const txRequestIdRef = useRef(0);
   const skipNextTxEffectRef = useRef(false);
   const refreshIdRef = useRef(0);
 
   const loading = initialDashboardLoading || initialTxLoading;
+  const dashboardError = summaryError || categoriesError;
   const connectionErrors = [dashboardError, transactionsError].filter(Boolean);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
   };
 
-  // Load summary and categories
-  const loadDashboardData = useCallback(async () => {
-    if (dashboardAbortRef.current) {
-      dashboardAbortRef.current.abort();
+  // Load summary metrics for the active date range
+  const loadSummary = useCallback(async ({
+    startDate: filterStartDate = '',
+    endDate: filterEndDate = '',
+    signal: externalSignal,
+  } = {}) => {
+    if (summaryAbortRef.current) {
+      summaryAbortRef.current.abort();
     }
     const controller = new AbortController();
-    dashboardAbortRef.current = controller;
-    const requestId = ++dashboardRequestIdRef.current;
+    summaryAbortRef.current = controller;
+    const requestId = ++summaryRequestIdRef.current;
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
 
     try {
-      const [sumData, catData] = await Promise.all([
-        fetchSummary({ signal: controller.signal }),
-        fetchCategories({ signal: controller.signal }),
-      ]);
-      if (requestId !== dashboardRequestIdRef.current || controller.signal.aborted) {
+      const sumData = await fetchSummary({
+        startDate: filterStartDate,
+        endDate: filterEndDate,
+        signal: controller.signal,
+      });
+      if (requestId !== summaryRequestIdRef.current || controller.signal.aborted) {
         return null;
       }
       setSummary(sumData);
-      setCategories(catData);
-      setDashboardError(null);
+      setSummaryError(null);
       return true;
     } catch (err) {
       if (
         err?.name === 'AbortError' ||
         controller.signal.aborted ||
-        requestId !== dashboardRequestIdRef.current
+        requestId !== summaryRequestIdRef.current
       ) {
         return null;
       }
-      console.error('Error fetching dashboard data:', err);
-      setDashboardError(
+      console.error('Error fetching dashboard summary:', err);
+      setSummaryError(
         'Unable to connect to SpendWise backend. Please ensure the FastAPI server is running on http://127.0.0.1:8000.'
       );
       return false;
     } finally {
-      if (dashboardAbortRef.current === controller) {
-        dashboardAbortRef.current = null;
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
       }
-      if (!controller.signal.aborted && requestId === dashboardRequestIdRef.current) {
+      if (summaryAbortRef.current === controller) {
+        summaryAbortRef.current = null;
+      }
+      if (!controller.signal.aborted && requestId === summaryRequestIdRef.current) {
         setInitialDashboardLoading(false);
       }
     }
   }, []);
 
-  // Load paginated transactions based on provided filters and page bounds
+  // Load categories independently (does not depend on date range or ledger filters)
+  const loadCategories = useCallback(async ({ signal: externalSignal } = {}) => {
+    if (categoriesAbortRef.current) {
+      categoriesAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    categoriesAbortRef.current = controller;
+    const requestId = ++categoriesRequestIdRef.current;
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    try {
+      const catData = await fetchCategories({ signal: controller.signal });
+      if (requestId !== categoriesRequestIdRef.current || controller.signal.aborted) {
+        return null;
+      }
+      setCategories(Array.isArray(catData) ? catData : []);
+      setCategoriesError(null);
+      return true;
+    } catch (err) {
+      if (
+        err?.name === 'AbortError' ||
+        controller.signal.aborted ||
+        requestId !== categoriesRequestIdRef.current
+      ) {
+        return null;
+      }
+      console.error('Error fetching categories:', err);
+      setCategoriesError(
+        'Unable to connect to SpendWise backend. Please ensure the FastAPI server is running on http://127.0.0.1:8000.'
+      );
+      return false;
+    } finally {
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (categoriesAbortRef.current === controller) {
+        categoriesAbortRef.current = null;
+      }
+    }
+  }, []);
+
+  // Load paginated transactions based on provided filters, date range, and page bounds
   const loadTransactions = useCallback(async ({
     search: query,
     type,
     category,
+    startDate: filterStartDate = '',
+    endDate: filterEndDate = '',
     limit: pageLimit = DEFAULT_PAGE_LIMIT,
     offset: pageOffset = 0,
     signal: externalSignal,
@@ -146,6 +272,8 @@ export default function App() {
         search: query,
         type,
         category,
+        startDate: filterStartDate,
+        endDate: filterEndDate,
         limit: pageLimit,
         offset: currentOffset,
         signal: controller.signal,
@@ -170,6 +298,8 @@ export default function App() {
             search: query,
             type,
             category,
+            startDate: filterStartDate,
+            endDate: filterEndDate,
             limit: pageLimit,
             offset: currentOffset,
             signal: controller.signal,
@@ -223,21 +353,36 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [search, debouncedSearch]);
 
-  // Initial dashboard summary & categories load (independent of filter changes)
+  // Load summary on mount and whenever active date range changes
   useEffect(() => {
-    loadDashboardData();
+    const effectController = new AbortController();
+    loadSummary({
+      startDate: appliedDateRange.startDate,
+      endDate: appliedDateRange.endDate,
+      signal: effectController.signal,
+    });
     return () => {
-      dashboardAbortRef.current?.abort();
+      effectController.abort();
     };
-  }, [loadDashboardData]);
+  }, [appliedDateRange, loadSummary]);
+
+  // Initial categories load (independent of filter or date changes)
+  useEffect(() => {
+    const effectController = new AbortController();
+    loadCategories({ signal: effectController.signal });
+    return () => {
+      effectController.abort();
+    };
+  }, [loadCategories]);
 
   // Abort any in-flight imperative requests (e.g. handleRefresh) on unmount
   useEffect(() => () => {
-    dashboardAbortRef.current?.abort();
+    summaryAbortRef.current?.abort();
+    categoriesAbortRef.current?.abort();
     txAbortRef.current?.abort();
   }, []);
 
-  // Load transactions on mount and whenever active filters or page change
+  // Load transactions on mount and whenever active filters, date range, or page change
   useEffect(() => {
     if (skipNextTxEffectRef.current) {
       skipNextTxEffectRef.current = false;
@@ -248,6 +393,8 @@ export default function App() {
       search: debouncedSearch,
       type: selectedType,
       category: selectedCategory,
+      startDate: appliedDateRange.startDate,
+      endDate: appliedDateRange.endDate,
       limit,
       offset,
       signal: effectController.signal,
@@ -255,7 +402,15 @@ export default function App() {
     return () => {
       effectController.abort();
     };
-  }, [debouncedSearch, selectedType, selectedCategory, limit, offset, loadTransactions]);
+  }, [
+    debouncedSearch,
+    selectedType,
+    selectedCategory,
+    appliedDateRange,
+    limit,
+    offset,
+    loadTransactions,
+  ]);
 
   const handleTypeFilterChange = (nextType) => {
     if (nextType === selectedType) return;
@@ -267,6 +422,39 @@ export default function App() {
     if (nextCategory === selectedCategory) return;
     setSelectedCategory(nextCategory);
     setOffset(0);
+  };
+
+  const applyDateRangeChange = (nextStartDate, nextEndDate) => {
+    setStartDate(nextStartDate);
+    setEndDate(nextEndDate);
+
+    const validation = validateDateRange(nextStartDate, nextEndDate);
+    if (!validation.valid) {
+      setDateRangeError(validation.error);
+      return;
+    }
+
+    setDateRangeError(null);
+    if (
+      validation.startDate === appliedDateRange.startDate &&
+      validation.endDate === appliedDateRange.endDate
+    ) {
+      return;
+    }
+
+    setAppliedDateRange({
+      startDate: validation.startDate,
+      endDate: validation.endDate,
+    });
+    setOffset(0);
+  };
+
+  const handleStartDateChange = (nextStartDate) => {
+    applyDateRangeChange(nextStartDate, endDate);
+  };
+
+  const handleEndDateChange = (nextEndDate) => {
+    applyDateRangeChange(startDate, nextEndDate);
   };
 
   const handleNextPage = useCallback(() => {
@@ -281,7 +469,7 @@ export default function App() {
     }
   }, [offset, isTxFetching, limit]);
 
-  // Refresh handler
+  // Refresh handler preserving active valid dates and page state
   const handleRefresh = async () => {
     const refreshId = ++refreshIdRef.current;
     setIsRefreshing(true);
@@ -295,19 +483,29 @@ export default function App() {
       }
     }
     try {
-      const [dashboardOk, transactionsOk] = await Promise.all([
-        loadDashboardData(),
+      const [summaryOk, categoriesOk, transactionsOk] = await Promise.all([
+        loadSummary({
+          startDate: appliedDateRange.startDate,
+          endDate: appliedDateRange.endDate,
+        }),
+        loadCategories(),
         loadTransactions({
           search,
           type: selectedType,
           category: selectedCategory,
+          startDate: appliedDateRange.startDate,
+          endDate: appliedDateRange.endDate,
           limit,
           offset: effectiveOffset,
         }),
       ]);
-      if (dashboardOk === true && transactionsOk === true) {
+      const anyFailed =
+        summaryOk === false || categoriesOk === false || transactionsOk === false;
+      const allSucceeded =
+        summaryOk === true && categoriesOk === true && transactionsOk === true;
+      if (allSucceeded) {
         showToast('Dashboard refreshed successfully', 'success');
-      } else if (dashboardOk === false || transactionsOk === false) {
+      } else if (anyFailed) {
         showToast('Failed to refresh dashboard data', 'error');
       }
     } finally {
@@ -329,7 +527,7 @@ export default function App() {
     setIsModalOpen(true);
   };
 
-  // Submit Add or Edit
+  // Submit Add or Edit preserving active valid date filters
   const handleSaveTransaction = async (formData) => {
     try {
       if (editingTransaction) {
@@ -339,13 +537,18 @@ export default function App() {
         await createTransaction(formData);
         showToast('Transaction added successfully', 'success');
       }
-      // Refresh both summary and transactions list
       await Promise.all([
-        loadDashboardData(),
+        loadSummary({
+          startDate: appliedDateRange.startDate,
+          endDate: appliedDateRange.endDate,
+        }),
+        loadCategories(),
         loadTransactions({
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
+          startDate: appliedDateRange.startDate,
+          endDate: appliedDateRange.endDate,
           limit,
           offset,
         }),
@@ -356,7 +559,7 @@ export default function App() {
     }
   };
 
-  // Confirm delete
+  // Confirm delete preserving active valid date filters and valid page bounds
   const handleConfirmDelete = async () => {
     if (!deletingTransaction) return;
     setIsDeleting(true);
@@ -374,11 +577,17 @@ export default function App() {
       }
 
       await Promise.all([
-        loadDashboardData(),
+        loadSummary({
+          startDate: appliedDateRange.startDate,
+          endDate: appliedDateRange.endDate,
+        }),
+        loadCategories(),
         loadTransactions({
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
+          startDate: appliedDateRange.startDate,
+          endDate: appliedDateRange.endDate,
           limit,
           offset: nextOffset,
         }),
@@ -390,12 +599,20 @@ export default function App() {
     }
   };
 
-  // Reset filters
+  // Reset all filters including date inputs and date validation error
   const handleResetFilters = () => {
     setSearch('');
     setDebouncedSearch('');
     setSelectedType('all');
     setSelectedCategory('all');
+    setStartDate('');
+    setEndDate('');
+    setDateRangeError(null);
+    setAppliedDateRange((prev) =>
+      prev.startDate === '' && prev.endDate === ''
+        ? prev
+        : { startDate: '', endDate: '' }
+    );
     setOffset(0);
   };
 
@@ -433,7 +650,12 @@ export default function App() {
           )}
 
           {/* Metric KPI Summary Cards */}
-          <SummaryCards summary={summary} loading={loading} />
+          <SummaryCards
+            summary={summary}
+            loading={loading}
+            startDate={appliedDateRange.startDate}
+            endDate={appliedDateRange.endDate}
+          />
 
           {/* Analytics & Ledger Section */}
           <div className="dashboard-grid">
@@ -442,6 +664,8 @@ export default function App() {
               <CategoryChart
                 categoryBreakdown={summary?.category_breakdown || []}
                 totalExpenses={summary?.total_expenses || 0}
+                startDate={appliedDateRange.startDate}
+                endDate={appliedDateRange.endDate}
               />
             </div>
 
@@ -454,6 +678,11 @@ export default function App() {
                 setSelectedType={handleTypeFilterChange}
                 selectedCategory={selectedCategory}
                 setSelectedCategory={handleCategoryFilterChange}
+                startDate={startDate}
+                endDate={endDate}
+                onStartDateChange={handleStartDateChange}
+                onEndDateChange={handleEndDateChange}
+                dateRangeError={dateRangeError}
                 categories={categories}
                 onResetFilters={handleResetFilters}
               />
