@@ -1695,3 +1695,41 @@ html, body {
 .budget-bar-default {
   background-color: var(--primary-500);
 }
+
+.budget-bar-warning {
+  background-color: var(--warning-color);
+}
+
+.budget-bar-danger {
+  background-color: var(--expense-color);
+}
+
+.budget-pct-warning {
+  background-color: var(--warning-bg);
+  color: #b45309;
+}
+
+.budget-pct-danger {
+  background-color: var(--expense-bg);
+  color: var(--expense-color);
+}
+
+.budget-cat-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.budget-alert-icon.warning {
+  color: var(--warning-color);
+}
+
+.budget-alert-icon.danger {
+  color: var(--expense-color);
+}
+
+.toast-warning {
+  background-color: var(--warning-bg);
+  border-color: #fde68a;
+  color: #92400e;
+}
