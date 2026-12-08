@@ -328,3 +328,10 @@ class BudgetResponse(BudgetBase):
     utilization_percentage: float = 0.0
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class MonthlyTrendItem(BaseModel):
+    month: str
+    total_income: float
+    total_expenses: float
+    net_savings: float

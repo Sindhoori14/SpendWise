@@ -1744,6 +1744,42 @@ def test_monthly_aggregation_crud():
         print("[PASS] Verified SQL monthly cashflow aggregation in crud.get_monthly_trends()")
 
 
+def test_trends_endpoint():
+    with isolated_test_client() as (client, _):
+        # Add transactions across 3 future months
+        for payload in (
+            {"title": "M1 Inc", "amount": 20000.0, "type": "income", "category": "Salary", "date": "2027-04-01"},
+            {"title": "M1 Exp", "amount": 5000.0, "type": "expense", "category": "Food & Dining", "date": "2027-04-03"},
+            {"title": "M2 Inc", "amount": 25000.0, "type": "income", "category": "Salary", "date": "2027-05-01"},
+            {"title": "M2 Exp", "amount": 10000.0, "type": "expense", "category": "Groceries", "date": "2027-05-04"},
+            {"title": "M3 Exp", "amount": 2000.0, "type": "expense", "category": "Utilities", "date": "2027-06-02"},
+        ):
+            assert client.post("/api/transactions", json=payload).status_code == 201
+
+        res = client.get("/api/trends")
+        assert res.status_code == 200
+        data = res.json()
+        assert len(data) >= 3
+        tail = data[-3:]
+        assert tail == [
+            {"month": "2027-04", "total_income": 20000.0, "total_expenses": 5000.0, "net_savings": 15000.0},
+            {"month": "2027-05", "total_income": 25000.0, "total_expenses": 10000.0, "net_savings": 15000.0},
+            {"month": "2027-06", "total_income": 0.0, "total_expenses": 2000.0, "net_savings": -2000.0},
+        ]
+
+        res_2 = client.get("/api/trends", params={"months": 2})
+        assert res_2.status_code == 200
+        assert [row["month"] for row in res_2.json()] == ["2027-05", "2027-06"]
+
+        for bad_months in (0, -2, 61, "abc"):
+            _assert_valid_422_json(
+                client.get("/api/trends", params={"months": bad_months}),
+                f"/api/trends?months={bad_months!r}",
+            )
+
+        print("[PASS] Verified GET /api/trends endpoint and months validation")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1766,4 +1802,5 @@ if __name__ == "__main__":
     test_budget_model_and_schemas()
     test_budget_crud_and_utilization()
     test_monthly_aggregation_crud()
+    test_trends_endpoint()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
