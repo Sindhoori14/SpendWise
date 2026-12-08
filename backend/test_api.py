@@ -2032,6 +2032,66 @@ def test_recurring_scheduler():
         print("[PASS] Verified recurring transaction due-date processor and date advancement")
 
 
+def test_recurring_api_endpoints():
+    with isolated_test_client() as (client, _):
+        # Create recurring rule
+        res_create = client.post(
+            "/api/recurring",
+            json={
+                "title": "Spotify Family",
+                "amount": 179.0,
+                "type": "expense",
+                "category": "entertainment",
+                "frequency": "monthly",
+                "next_run_date": "2027-09-01",
+                "is_active": True,
+                "description": "Music subscription",
+            },
+        )
+        assert res_create.status_code == 201, res_create.text
+        created = res_create.json()
+        assert created["category"] == "Entertainment"
+        rec_id = created["id"]
+
+        # List
+        res_list = client.get("/api/recurring")
+        assert res_list.status_code == 200
+        assert len(res_list.json()) == 1
+
+        # Trigger process for 2027-09-05 -> generates 1 transaction and advances next_run_date to 2027-10-01
+        res_proc = client.post("/api/recurring/process", params={"as_of_date": "2027-09-05"})
+        assert res_proc.status_code == 200
+        proc = res_proc.json()
+        assert proc["processed_rules"] == 1
+        assert proc["created_transactions"] == 1
+
+        # Verify generated transaction
+        txs = client.get("/api/transactions", params={"search": "Spotify Family"}).json()
+        assert len(txs) == 1
+        assert txs[0]["date"] == "2027-09-01"
+
+        # Update rule
+        res_upd = client.put(f"/api/recurring/{rec_id}", json={"is_active": False, "amount": 199.0})
+        assert res_upd.status_code == 200
+        assert res_upd.json()["is_active"] is False
+        assert res_upd.json()["amount"] == 199.0
+
+        # 404 checks
+        assert client.put("/api/recurring/999999", json={"amount": 100.0}).status_code == 404
+        assert client.delete("/api/recurring/999999").status_code == 404
+        _assert_valid_422_json(
+            client.post("/api/recurring/process", params={"as_of_date": "2027-02-30"}),
+            "invalid as_of_date",
+        )
+
+        # Delete
+        res_del = client.delete(f"/api/recurring/{rec_id}")
+        assert res_del.status_code == 200
+        assert client.get("/api/recurring").json() == []
+
+        print("[PASS] Verified /api/recurring CRUD and /api/recurring/process endpoints")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2060,4 +2120,5 @@ if __name__ == "__main__":
     test_import_endpoint()
     test_recurring_model_and_schemas()
     test_recurring_scheduler()
+    test_recurring_api_endpoints()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
