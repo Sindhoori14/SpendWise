@@ -1,20 +1,5 @@
 import { TrendingUp, TrendingDown, Scale, PiggyBank, ArrowUpRight, ArrowDownRight } from 'lucide-react';
-import { formatCurrency, formatDate } from '../utils/formatters';
-
-function getPeriodLabel(startDate, endDate) {
-  if (startDate && endDate) {
-    return startDate === endDate
-      ? formatDate(startDate)
-      : `${formatDate(startDate)} – ${formatDate(endDate)}`;
-  }
-  if (startDate) {
-    return `From ${formatDate(startDate)}`;
-  }
-  if (endDate) {
-    return `Up to ${formatDate(endDate)}`;
-  }
-  return null;
-}
+import { formatCurrency, formatPeriodLabel } from '../utils/formatters';
 
 export default function SummaryCards({ summary, loading, startDate = '', endDate = '' }) {
   const totalIncome = summary?.total_income || 0;
@@ -23,7 +8,7 @@ export default function SummaryCards({ summary, loading, startDate = '', endDate
   const incomeCount = summary?.income_count || 0;
   const expenseCount = summary?.expense_count || 0;
   const txCount = summary?.transaction_count || 0;
-  const periodLabel = getPeriodLabel(startDate, endDate);
+  const periodLabel = formatPeriodLabel(startDate, endDate);
 
   const savingsRate = totalIncome > 0
     ? Math.max(-100, Math.min(100, Math.round(((totalIncome - totalExpenses) / totalIncome) * 100)))

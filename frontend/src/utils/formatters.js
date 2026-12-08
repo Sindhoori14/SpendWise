@@ -32,6 +32,27 @@ export function formatDate(dateString) {
 }
 
 /**
+ * Formats an optional YYYY-MM-DD date range into a human-readable period label.
+ * Returns null when no active start or end boundary is provided.
+ */
+export function formatPeriodLabel(startDate, endDate) {
+  const start = typeof startDate === 'string' ? startDate.trim() : '';
+  const end = typeof endDate === 'string' ? endDate.trim() : '';
+  if (start && end) {
+    return start === end
+      ? formatDate(start)
+      : `${formatDate(start)} – ${formatDate(end)}`;
+  }
+  if (start) {
+    return `From ${formatDate(start)}`;
+  }
+  if (end) {
+    return `Up to ${formatDate(end)}`;
+  }
+  return null;
+}
+
+/**
  * Palette of vibrant, coordinated colors for expense categories.
  */
 export const CATEGORY_COLORS = {
