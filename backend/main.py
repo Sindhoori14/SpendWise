@@ -51,6 +51,7 @@ try:
         BudgetCreate,
         BudgetUpdate,
         BudgetResponse,
+        MonthlyTrendItem,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
@@ -67,6 +68,7 @@ except ImportError:
         BudgetCreate,
         BudgetUpdate,
         BudgetResponse,
+        MonthlyTrendItem,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
@@ -321,6 +323,16 @@ def get_summary(
     """Get dashboard summary metrics: total income, total expenses, balance, and category spending breakdown."""
     with handle_db_errors("summarizing"):
         return crud.get_summary(db=db, start_date=start_date, end_date=end_date)
+
+
+@app.get("/api/trends", response_model=List[MonthlyTrendItem], tags=["Dashboard"])
+def get_trends(
+    months: int = Query(6, ge=1, le=60, description="Number of recent months to return"),
+    db: Session = Depends(get_db),
+):
+    """Get monthly income, expenses, and net savings trends."""
+    with handle_db_errors("fetching trends"):
+        return crud.get_monthly_trends(db=db, months=months)
 
 
 @app.get("/api/categories", response_model=List[str], tags=["Categories"])
