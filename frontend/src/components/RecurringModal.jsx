@@ -300,7 +300,10 @@ export default function RecurringModal({
                       {!rule.is_active && <span className="recurring-paused-pill">Paused</span>}
                     </span>
                     <span className="budget-modal-meta">
-                      {formatCurrency(rule.amount)} • {rule.category} • Next: {formatDate(rule.next_run_date)}
+                      <span className={rule.type === 'income' ? 'amount-income' : 'amount-expense'}>
+                        {rule.type === 'income' ? '+' : '-'}{formatCurrency(rule.amount)}
+                      </span>{' '}
+                      • {rule.category} • Next: {formatDate(rule.next_run_date)}
                     </span>
                   </div>
                   <div className="budget-modal-item-actions">
