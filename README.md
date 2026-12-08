@@ -199,6 +199,11 @@ cd d:\SpendWise
 | `POST` | `/api/budgets` | Create a monthly category budget limit |
 | `PUT` | `/api/budgets/{id}` | Update a monthly category budget limit |
 | `DELETE` | `/api/budgets/{id}` | Delete a monthly category budget |
+| `GET` | `/api/recurring` | List recurring transaction and subscription rules |
+| `POST` | `/api/recurring` | Create a recurring transaction rule |
+| `POST` | `/api/recurring/process` | Process due recurring rules into transactions |
+| `PUT` | `/api/recurring/{id}` | Update a recurring transaction rule |
+| `DELETE` | `/api/recurring/{id}` | Delete a recurring transaction rule |
 
 ---
 
