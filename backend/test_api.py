@@ -2092,6 +2092,28 @@ def test_recurring_api_endpoints():
         print("[PASS] Verified /api/recurring CRUD and /api/recurring/process endpoints")
 
 
+def test_copy_previous_month_budgets():
+    with isolated_test_client() as (client, _):
+        # Create two budgets in 2027-12 and one pre-existing in 2028-01
+        assert client.post("/api/budgets", json={"category": "Groceries", "monthly_limit": 5000.0, "month_year": "2027-12"}).status_code == 201
+        assert client.post("/api/budgets", json={"category": "Utilities", "monthly_limit": 2500.0, "month_year": "2027-12"}).status_code == 201
+        assert client.post("/api/budgets", json={"category": "Groceries", "monthly_limit": 6500.0, "month_year": "2028-01"}).status_code == 201
+
+        res = client.post("/api/budgets/copy-previous", params={"month_year": "2028-01"})
+        assert res.status_code == 200
+        copied = res.json()
+        assert len(copied) == 1
+        assert copied[0]["category"] == "Utilities"
+        assert copied[0]["monthly_limit"] == 2500.0
+
+        # Invalid month_year returns 422
+        _assert_valid_422_json(
+            client.post("/api/budgets/copy-previous", params={"month_year": "2028-13"}),
+            "invalid copy-previous month_year",
+        )
+        print("[PASS] Verified POST /api/budgets/copy-previous")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2121,4 +2143,5 @@ if __name__ == "__main__":
     test_recurring_model_and_schemas()
     test_recurring_scheduler()
     test_recurring_api_endpoints()
+    test_copy_previous_month_budgets()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
