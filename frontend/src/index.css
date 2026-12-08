@@ -2010,6 +2010,12 @@ html, body {
 }
 
 /* Date Range Filter & Pagination Bar */
+.date-range-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
 .date-range-group {
   display: inline-flex;
   align-items: center;
@@ -2027,6 +2033,10 @@ html, body {
   padding: 0.38rem 0.6rem;
 }
 
+.date-input-pill.invalid {
+  border-color: var(--expense-color);
+}
+
 .date-filter-input {
   border: none;
   background: transparent;
@@ -2041,6 +2051,13 @@ html, body {
   color: var(--text-muted);
 }
 
+.date-range-error {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--expense-color);
+}
+
 .pagination-bar {
   display: flex;
   align-items: center;
@@ -2053,5 +2070,11 @@ html, body {
 .pagination-page-info {
   font-size: 0.8rem;
   font-weight: 600;
+  color: var(--text-muted);
+}
+
+.pagination-loading-status {
+  font-size: 0.78rem;
+  font-weight: 500;
   color: var(--text-muted);
 }
