@@ -10,7 +10,7 @@ from fastapi import FastAPI, Depends, HTTPException, Request, status, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from typing import List, Literal, Optional
@@ -55,7 +55,7 @@ try:
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
-    from backend import crud
+    from backend import crud, exporter
 except ImportError:
     from database import engine, get_db, Base
     from models import Transaction, Budget
@@ -73,6 +73,7 @@ except ImportError:
         MAX_PAGE_LIMIT,
     )
     import crud
+    import exporter
 
 
 # Automatically create tables on startup
@@ -250,6 +251,41 @@ def list_transactions_paginated(
             limit=limit,
             offset=offset,
         )
+
+
+@app.get("/api/transactions/export", tags=["Transactions"])
+def export_transactions(
+    format: Literal["csv", "json"] = Query("csv", description="Export format: 'csv' or 'json'"),
+    search: Optional[str] = Query(None, description="Search in title, category, description"),
+    type: Optional[Literal["income", "expense"]] = Query(None, description="Filter by type"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    start_date: Optional[str] = Query(None, description="Filter from date (inclusive, YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Filter up to date (inclusive, YYYY-MM-DD)"),
+    db: Session = Depends(get_db),
+):
+    """Export transactions as a downloadable CSV or JSON file."""
+    with handle_db_errors("exporting"):
+        transactions = crud.get_transactions(
+            db=db,
+            search=search,
+            type=type,
+            category=category,
+            start_date=start_date,
+            end_date=end_date,
+        )
+    if format == "json":
+        stream = exporter.serialize_transactions_json(transactions)
+        return StreamingResponse(
+            stream,
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="spendwise_transactions.json"'},
+        )
+    stream = exporter.serialize_transactions_csv(transactions)
+    return StreamingResponse(
+        iter([stream.getvalue().encode("utf-8")]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="spendwise_transactions.csv"'},
+    )
 
 
 @app.post("/api/transactions", response_model=TransactionResponse, status_code=status.HTTP_201_CREATED, tags=["Transactions"])
