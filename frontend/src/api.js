@@ -30,6 +30,14 @@ export async function fetchSummary({ signal } = {}) {
   return handleResponse(response);
 }
 
+export async function fetchTrends({ months = 6, signal } = {}) {
+  const params = new URLSearchParams();
+  if (months) params.append('months', String(months));
+  const url = `${API_BASE_URL}/trends?${params.toString()}`;
+  const response = signal ? await fetch(url, { signal }) : await fetch(url);
+  return handleResponse(response);
+}
+
 export async function fetchTransactions({ search = '', type = '', category = '', signal } = {}) {
   const params = new URLSearchParams();
   if (search.trim()) params.append('search', search.trim());
