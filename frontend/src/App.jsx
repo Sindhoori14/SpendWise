@@ -6,6 +6,7 @@ import FilterBar from './components/FilterBar';
 import TransactionList from './components/TransactionList';
 import TransactionModal from './components/TransactionModal';
 import DeleteModal from './components/DeleteModal';
+import BudgetModal from './components/BudgetModal';
 import Toast from './components/Toast';
 import {
   fetchSummary,
@@ -14,15 +15,28 @@ import {
   createTransaction,
   updateTransaction,
   deleteTransaction,
+  fetchBudgets,
+  createBudget,
+  updateBudget,
+  deleteBudget,
 } from './api';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
 const SEARCH_DEBOUNCE_MS = 250;
 
+function getCurrentMonthYear() {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  return `${yyyy}-${mm}`;
+}
+
 export default function App() {
   const [summary, setSummary] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [budgets, setBudgets] = useState([]);
+  const [budgetMonthYear, setBudgetMonthYear] = useState(getCurrentMonthYear);
 
   // Filter states
   const [search, setSearch] = useState('');
@@ -39,6 +53,7 @@ export default function App() {
 
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState(null);
   const [deletingTransaction, setDeletingTransaction] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -71,15 +86,17 @@ export default function App() {
     const requestId = ++dashboardRequestIdRef.current;
 
     try {
-      const [sumData, catData] = await Promise.all([
+      const [sumData, catData, budgetData] = await Promise.all([
         fetchSummary({ signal: controller.signal }),
         fetchCategories({ signal: controller.signal }),
+        fetchBudgets({ monthYear: budgetMonthYear, signal: controller.signal }),
       ]);
       if (requestId !== dashboardRequestIdRef.current || controller.signal.aborted) {
         return null;
       }
       setSummary(sumData);
       setCategories(catData);
+      setBudgets(budgetData);
       setDashboardError(null);
       return true;
     } catch (err) {
@@ -103,7 +120,7 @@ export default function App() {
         setInitialDashboardLoading(false);
       }
     }
-  }, []);
+  }, [budgetMonthYear]);
 
   // Load transactions based on provided filters
   const loadTransactions = useCallback(async ({ search: query, type, category, signal: externalSignal }) => {
@@ -300,6 +317,37 @@ export default function App() {
     setSelectedCategory('all');
   };
 
+  // Save (create/update) monthly budget
+  const handleSaveBudget = async (budgetData, editingBudgetId = null) => {
+    try {
+      if (editingBudgetId) {
+        await updateBudget(editingBudgetId, budgetData);
+        showToast('Budget updated successfully', 'success');
+      } else {
+        await createBudget(budgetData);
+        showToast('Budget created successfully', 'success');
+      }
+      const updatedBudgets = await fetchBudgets({ monthYear: budgetData.month_year });
+      setBudgets(updatedBudgets);
+      setBudgetMonthYear(budgetData.month_year);
+    } catch (err) {
+      showToast(err.message || 'Failed to save budget', 'error');
+      throw err;
+    }
+  };
+
+  // Delete monthly budget
+  const handleDeleteBudget = async (budgetId) => {
+    try {
+      await deleteBudget(budgetId);
+      showToast('Budget deleted successfully', 'success');
+      const updatedBudgets = await fetchBudgets({ monthYear: budgetMonthYear });
+      setBudgets(updatedBudgets);
+    } catch (err) {
+      showToast(err.message || 'Failed to delete budget', 'error');
+    }
+  };
+
   return (
     <div className="app-layout">
       {/* Toast Notification */}
@@ -343,6 +391,9 @@ export default function App() {
               <CategoryChart
                 categoryBreakdown={summary?.category_breakdown || []}
                 totalExpenses={summary?.total_expenses || 0}
+                budgets={budgets}
+                budgetMonthYear={budgetMonthYear}
+                onOpenBudgetModal={() => setIsBudgetModalOpen(true)}
               />
             </div>
 
@@ -387,6 +438,18 @@ export default function App() {
         onClose={() => setDeletingTransaction(null)}
         onConfirm={handleConfirmDelete}
         isDeleting={isDeleting}
+      />
+
+      {/* Monthly Budgets Modal */}
+      <BudgetModal
+        isOpen={isBudgetModalOpen}
+        onClose={() => setIsBudgetModalOpen(false)}
+        budgets={budgets}
+        categories={categories}
+        onSaveBudget={handleSaveBudget}
+        onDeleteBudget={handleDeleteBudget}
+        selectedMonthYear={budgetMonthYear}
+        onMonthYearChange={(month) => setBudgetMonthYear(month)}
       />
 
       {/* Footer */}

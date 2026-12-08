@@ -75,3 +75,40 @@ export async function fetchCategories({ signal } = {}) {
   const response = signal ? await fetch(url, { signal }) : await fetch(url);
   return handleResponse(response);
 }
+
+export async function fetchBudgets({ monthYear, signal } = {}) {
+  const params = new URLSearchParams();
+  if (monthYear) params.append('month_year', monthYear);
+  const url = `${API_BASE_URL}/budgets${params.toString() ? `?${params.toString()}` : ''}`;
+  const response = signal ? await fetch(url, { signal }) : await fetch(url);
+  return handleResponse(response);
+}
+
+export async function createBudget(budgetData) {
+  const response = await fetch(`${API_BASE_URL}/budgets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(budgetData),
+  });
+  return handleResponse(response);
+}
+
+export async function updateBudget(id, budgetData) {
+  const response = await fetch(`${API_BASE_URL}/budgets/${id}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(budgetData),
+  });
+  return handleResponse(response);
+}
+
+export async function deleteBudget(id) {
+  const response = await fetch(`${API_BASE_URL}/budgets/${id}`, {
+    method: 'DELETE',
+  });
+  return handleResponse(response);
+}

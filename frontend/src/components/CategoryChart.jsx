@@ -11,7 +11,7 @@ import {
   YAxis,
   CartesianGrid,
 } from 'recharts';
-import { PieChart as PieIcon, BarChart3, Inbox } from 'lucide-react';
+import { PieChart as PieIcon, BarChart3, Inbox, Target } from 'lucide-react';
 import { formatCurrency, getCategoryColor } from '../utils/formatters';
 
 // Custom Tooltip for Charts
@@ -31,7 +31,13 @@ function CustomChartTooltip({ active, payload }) {
   return null;
 }
 
-export default function CategoryChart({ categoryBreakdown, totalExpenses }) {
+export default function CategoryChart({
+  categoryBreakdown,
+  totalExpenses,
+  budgets = [],
+  budgetMonthYear = '',
+  onOpenBudgetModal,
+}) {
   const [chartType, setChartType] = useState('pie'); // 'pie' or 'bar'
 
   const hasData = categoryBreakdown && categoryBreakdown.length > 0 && totalExpenses > 0;
@@ -44,26 +50,38 @@ export default function CategoryChart({ categoryBreakdown, totalExpenses }) {
           <p className="chart-subtitle">Breakdown of total expense distribution</p>
         </div>
 
-        {hasData && (
-          <div className="chart-type-toggle">
+        <div className="chart-header-actions">
+          {onOpenBudgetModal && (
             <button
-              className={`toggle-btn ${chartType === 'pie' ? 'active' : ''}`}
-              onClick={() => setChartType('pie')}
-              title="Donut view"
+              className="btn-secondary btn-sm"
+              onClick={onOpenBudgetModal}
+              title="Set or edit monthly category budgets"
             >
-              <PieIcon size={16} />
-              <span>Donut</span>
+              <Target size={15} />
+              <span>Budgets</span>
             </button>
-            <button
-              className={`toggle-btn ${chartType === 'bar' ? 'active' : ''}`}
-              onClick={() => setChartType('bar')}
-              title="Bar chart view"
-            >
-              <BarChart3 size={16} />
-              <span>Bar</span>
-            </button>
-          </div>
-        )}
+          )}
+          {hasData && (
+            <div className="chart-type-toggle">
+              <button
+                className={`toggle-btn ${chartType === 'pie' ? 'active' : ''}`}
+                onClick={() => setChartType('pie')}
+                title="Donut view"
+              >
+                <PieIcon size={16} />
+                <span>Donut</span>
+              </button>
+              <button
+                className={`toggle-btn ${chartType === 'bar' ? 'active' : ''}`}
+                onClick={() => setChartType('bar')}
+                title="Bar chart view"
+              >
+                <BarChart3 size={16} />
+                <span>Bar</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="chart-card-content">
@@ -160,6 +178,45 @@ export default function CategoryChart({ categoryBreakdown, totalExpenses }) {
                           width: `${cat.percentage}%`,
                           backgroundColor: color,
                         }}
+                      ></div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {budgets && budgets.length > 0 && (
+          <div className="budget-progress-section">
+            <div className="budget-progress-header">
+              <span className="budget-section-title">
+                Monthly Budgets {budgetMonthYear ? `(${budgetMonthYear})` : ''}
+              </span>
+              {onOpenBudgetModal && (
+                <button className="budget-manage-link" onClick={onOpenBudgetModal}>
+                  Edit caps
+                </button>
+              )}
+            </div>
+            <div className="budget-progress-list">
+              {budgets.map((budget) => {
+                const pct = Math.min(budget.utilization_percentage, 100);
+                return (
+                  <div key={budget.id} className="budget-progress-item">
+                    <div className="budget-progress-meta">
+                      <span className="budget-cat-name">{budget.category}</span>
+                      <span className="budget-amounts">
+                        {formatCurrency(budget.spent)} / {formatCurrency(budget.monthly_limit)}
+                        <span className="budget-pct-badge">
+                          {budget.utilization_percentage}%
+                        </span>
+                      </span>
+                    </div>
+                    <div className="legend-progress-track">
+                      <div
+                        className="legend-progress-bar budget-bar-default"
+                        style={{ width: `${pct}%` }}
                       ></div>
                     </div>
                   </div>
