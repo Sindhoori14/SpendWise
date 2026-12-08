@@ -14,7 +14,7 @@ import Toast from './components/Toast';
 import {
   fetchSummary,
   fetchTrends,
-  fetchTransactions,
+  fetchTransactionsPaginated,
   fetchCategories,
   createTransaction,
   updateTransaction,
@@ -34,6 +34,7 @@ import { formatCurrency } from './utils/formatters';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
 const SEARCH_DEBOUNCE_MS = 250;
+const PAGE_SIZE = 15;
 
 function getCurrentMonthYear() {
   const now = new Date();
@@ -52,11 +53,16 @@ export default function App() {
   const [recurringRules, setRecurringRules] = useState([]);
   const [budgetMonthYear, setBudgetMonthYear] = useState(getCurrentMonthYear);
 
-  // Filter states
+  // Filter & pagination states
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedType, setSelectedType] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [totalTransactions, setTotalTransactions] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
 
   // UI state
   const [initialDashboardLoading, setInitialDashboardLoading] = useState(true);
@@ -103,7 +109,7 @@ export default function App() {
 
     try {
       const [sumData, catData, budgetData, trendData, recData] = await Promise.all([
-        fetchSummary({ signal: controller.signal }),
+        fetchSummary({ startDate, endDate, signal: controller.signal }),
         fetchCategories({ signal: controller.signal }),
         fetchBudgets({ monthYear: budgetMonthYear, signal: controller.signal }),
         fetchTrends({ months: 6, signal: controller.signal }),
@@ -140,10 +146,18 @@ export default function App() {
         setInitialDashboardLoading(false);
       }
     }
-  }, [budgetMonthYear]);
+  }, [budgetMonthYear, startDate, endDate]);
 
   // Load transactions based on provided filters
-  const loadTransactions = useCallback(async ({ search: query, type, category, signal: externalSignal }) => {
+  const loadTransactions = useCallback(async ({
+    search: query,
+    type,
+    category,
+    startDate: sDate = '',
+    endDate: eDate = '',
+    offset: pageOffset = 0,
+    signal: externalSignal,
+  }) => {
     if (txAbortRef.current) {
       txAbortRef.current.abort();
     }
@@ -161,16 +175,22 @@ export default function App() {
     }
 
     try {
-      const data = await fetchTransactions({
+      const data = await fetchTransactionsPaginated({
         search: query,
         type,
         category,
+        startDate: sDate,
+        endDate: eDate,
+        limit: PAGE_SIZE,
+        offset: pageOffset,
         signal: controller.signal,
       });
       if (requestId !== txRequestIdRef.current || controller.signal.aborted) {
         return null;
       }
-      setTransactions(data);
+      setTransactions(data.items || []);
+      setTotalTransactions(data.total || 0);
+      setHasMore(Boolean(data.has_more));
       setTransactionsError(null);
       return true;
     } catch (err) {
@@ -222,7 +242,7 @@ export default function App() {
     txAbortRef.current?.abort();
   }, []);
 
-  // Load transactions on mount and whenever active filters change
+  // Load transactions on mount and whenever active filters or pagination change
   useEffect(() => {
     if (skipNextTxEffectRef.current) {
       skipNextTxEffectRef.current = false;
@@ -233,12 +253,15 @@ export default function App() {
       search: debouncedSearch,
       type: selectedType,
       category: selectedCategory,
+      startDate,
+      endDate,
+      offset,
       signal: effectController.signal,
     });
     return () => {
       effectController.abort();
     };
-  }, [debouncedSearch, selectedType, selectedCategory, loadTransactions]);
+  }, [debouncedSearch, selectedType, selectedCategory, startDate, endDate, offset, loadTransactions]);
 
   // Refresh handler
   const handleRefresh = async () => {
@@ -255,6 +278,9 @@ export default function App() {
           search,
           type: selectedType,
           category: selectedCategory,
+          startDate,
+          endDate,
+          offset,
         }),
       ]);
       if (dashboardOk === true && transactionsOk === true) {
@@ -297,6 +323,9 @@ export default function App() {
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
+          startDate,
+          endDate,
+          offset,
         }),
         formData.type === 'expense' ? fetchBudgets({ monthYear: txMonthYear }) : Promise.resolve([]),
       ]);
@@ -344,6 +373,9 @@ export default function App() {
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
+          startDate,
+          endDate,
+          offset,
         }),
       ]);
     } catch (err) {
@@ -359,6 +391,9 @@ export default function App() {
     setDebouncedSearch('');
     setSelectedType('all');
     setSelectedCategory('all');
+    setStartDate('');
+    setEndDate('');
+    setOffset(0);
   };
 
   // Save (create/update) monthly budget
@@ -464,6 +499,9 @@ export default function App() {
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
+          startDate,
+          endDate,
+          offset,
         }),
       ]);
       showToast(
@@ -558,11 +596,30 @@ export default function App() {
             <div className="dashboard-ledger-col">
               <FilterBar
                 search={search}
-                setSearch={setSearch}
+                setSearch={(val) => {
+                  setSearch(val);
+                  setOffset(0);
+                }}
                 selectedType={selectedType}
-                setSelectedType={setSelectedType}
+                setSelectedType={(val) => {
+                  setSelectedType(val);
+                  setOffset(0);
+                }}
                 selectedCategory={selectedCategory}
-                setSelectedCategory={setSelectedCategory}
+                setSelectedCategory={(val) => {
+                  setSelectedCategory(val);
+                  setOffset(0);
+                }}
+                startDate={startDate}
+                setStartDate={(val) => {
+                  setStartDate(val);
+                  setOffset(0);
+                }}
+                endDate={endDate}
+                setEndDate={(val) => {
+                  setEndDate(val);
+                  setOffset(0);
+                }}
                 categories={categories}
                 onResetFilters={handleResetFilters}
               />
@@ -570,6 +627,11 @@ export default function App() {
               <TransactionList
                 transactions={transactions}
                 recurringRules={recurringRules}
+                totalCount={totalTransactions}
+                pageSize={PAGE_SIZE}
+                currentOffset={offset}
+                hasMore={hasMore}
+                onPageChange={(nextOffset) => setOffset(nextOffset)}
                 loading={loading}
                 onEdit={handleOpenEditModal}
                 onDelete={(tx) => setDeletingTransaction(tx)}

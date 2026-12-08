@@ -24,8 +24,11 @@ async function handleResponse(response) {
   return response.json();
 }
 
-export async function fetchSummary({ signal } = {}) {
-  const url = `${API_BASE_URL}/summary`;
+export async function fetchSummary({ startDate = '', endDate = '', signal } = {}) {
+  const params = new URLSearchParams();
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
+  const url = `${API_BASE_URL}/summary${params.toString() ? `?${params.toString()}` : ''}`;
   const response = signal ? await fetch(url, { signal }) : await fetch(url);
   return handleResponse(response);
 }
@@ -38,13 +41,46 @@ export async function fetchTrends({ months = 6, signal } = {}) {
   return handleResponse(response);
 }
 
-export async function fetchTransactions({ search = '', type = '', category = '', signal } = {}) {
+export async function fetchTransactions({
+  search = '',
+  type = '',
+  category = '',
+  startDate = '',
+  endDate = '',
+  signal,
+} = {}) {
   const params = new URLSearchParams();
   if (search.trim()) params.append('search', search.trim());
   if (type && type !== 'all') params.append('type', type);
   if (category && category !== 'all') params.append('category', category);
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
 
   const url = `${API_BASE_URL}/transactions${params.toString() ? `?${params.toString()}` : ''}`;
+  const response = signal ? await fetch(url, { signal }) : await fetch(url);
+  return handleResponse(response);
+}
+
+export async function fetchTransactionsPaginated({
+  search = '',
+  type = '',
+  category = '',
+  startDate = '',
+  endDate = '',
+  limit = 15,
+  offset = 0,
+  signal,
+} = {}) {
+  const params = new URLSearchParams();
+  if (search.trim()) params.append('search', search.trim());
+  if (type && type !== 'all') params.append('type', type);
+  if (category && category !== 'all') params.append('category', category);
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
+  params.append('limit', String(limit));
+  params.append('offset', String(offset));
+
+  const url = `${API_BASE_URL}/transactions/paginated?${params.toString()}`;
   const response = signal ? await fetch(url, { signal }) : await fetch(url);
   return handleResponse(response);
 }

@@ -1,9 +1,14 @@
-import { Edit2, Trash2, ArrowUpRight, ArrowDownRight, FileText, Inbox, Repeat } from 'lucide-react';
+import { Edit2, Trash2, ArrowUpRight, ArrowDownRight, FileText, Inbox, Repeat, ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatCurrency, formatDate, getCategoryColor } from '../utils/formatters';
 
 export default function TransactionList({
   transactions,
   recurringRules = [],
+  totalCount = 0,
+  pageSize = 15,
+  currentOffset = 0,
+  hasMore = false,
+  onPageChange,
   loading,
   onEdit,
   onDelete,
@@ -49,7 +54,9 @@ export default function TransactionList({
         <div>
           <h3 className="section-title">Transactions Ledger</h3>
           <p className="section-subtitle">
-            Showing {transactions.length} record{transactions.length === 1 ? '' : 's'}
+            {totalCount > 0
+              ? `Showing ${currentOffset + 1}–${currentOffset + transactions.length} of ${totalCount} record${totalCount === 1 ? '' : 's'}`
+              : `Showing ${transactions.length} record${transactions.length === 1 ? '' : 's'}`}
           </p>
         </div>
       </div>
@@ -157,6 +164,32 @@ export default function TransactionList({
           </tbody>
         </table>
       </div>
+
+      {onPageChange && (currentOffset > 0 || hasMore) && (
+        <div className="pagination-bar">
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            disabled={currentOffset <= 0}
+            onClick={() => onPageChange(Math.max(0, currentOffset - pageSize))}
+          >
+            <ChevronLeft size={15} />
+            <span>Previous</span>
+          </button>
+          <span className="pagination-page-info">
+            Page {Math.floor(currentOffset / pageSize) + 1} of {Math.max(1, Math.ceil(totalCount / pageSize))}
+          </span>
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            disabled={!hasMore}
+            onClick={() => onPageChange(currentOffset + pageSize)}
+          >
+            <span>Next</span>
+            <ChevronRight size={15} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
