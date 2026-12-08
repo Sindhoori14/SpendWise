@@ -35,6 +35,35 @@ import { AlertCircle, RefreshCw } from 'lucide-react';
 
 const SEARCH_DEBOUNCE_MS = 250;
 const PAGE_SIZE = 15;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoCalendarDate(value) {
+  if (typeof value !== 'string' || !ISO_DATE_RE.test(value)) {
+    return false;
+  }
+  const [year, month, day] = value.split('-').map(Number);
+  const utcDate = new Date(Date.UTC(year, month - 1, day));
+  return (
+    utcDate.getUTCFullYear() === year &&
+    utcDate.getUTCMonth() === month - 1 &&
+    utcDate.getUTCDate() === day
+  );
+}
+
+function getDateRangeError(startDate, endDate) {
+  const start = typeof startDate === 'string' ? startDate.trim() : '';
+  const end = typeof endDate === 'string' ? endDate.trim() : '';
+  if (start && !isValidIsoCalendarDate(start)) {
+    return 'Start date must be a valid YYYY-MM-DD date.';
+  }
+  if (end && !isValidIsoCalendarDate(end)) {
+    return 'End date must be a valid YYYY-MM-DD date.';
+  }
+  if (start && end && start > end) {
+    return 'Start date cannot be later than end date.';
+  }
+  return '';
+}
 
 function getCurrentMonthYear() {
   const now = new Date();
@@ -60,13 +89,17 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [appliedStartDate, setAppliedStartDate] = useState('');
+  const [appliedEndDate, setAppliedEndDate] = useState('');
   const [offset, setOffset] = useState(0);
+  const [loadedOffset, setLoadedOffset] = useState(0);
   const [totalTransactions, setTotalTransactions] = useState(0);
   const [hasMore, setHasMore] = useState(false);
 
   // UI state
   const [initialDashboardLoading, setInitialDashboardLoading] = useState(true);
   const [initialTxLoading, setInitialTxLoading] = useState(true);
+  const [isFetchingTransactions, setIsFetchingTransactions] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [dashboardError, setDashboardError] = useState(null);
   const [transactionsError, setTransactionsError] = useState(null);
@@ -99,6 +132,27 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
+  // Global keyboard shortcuts: 'n' for New Transaction, 'd' for Dark Mode
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = e.target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) {
+        return;
+      }
+      if (e.key === 'n') {
+        e.preventDefault();
+        setEditingTransaction(null);
+        setIsModalOpen(true);
+      } else if (e.key === 'd') {
+        e.preventDefault();
+        setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   // In-flight request cancellation and ordering guards
   const dashboardAbortRef = useRef(null);
   const dashboardRequestIdRef = useRef(0);
@@ -108,13 +162,14 @@ export default function App() {
   const refreshIdRef = useRef(0);
 
   const loading = initialDashboardLoading || initialTxLoading;
+  const dateRangeError = getDateRangeError(startDate, endDate);
   const connectionErrors = [dashboardError, transactionsError].filter(Boolean);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
   };
 
-  // Load summary and categories
+  // Load dashboard summary, categories, budgets, trends, and recurring rules
   const loadDashboardData = useCallback(async () => {
     if (dashboardAbortRef.current) {
       dashboardAbortRef.current.abort();
@@ -125,7 +180,7 @@ export default function App() {
 
     try {
       const [sumData, catData, budgetData, trendData, recData] = await Promise.all([
-        fetchSummary({ startDate, endDate, signal: controller.signal }),
+        fetchSummary({ startDate: appliedStartDate, endDate: appliedEndDate, signal: controller.signal }),
         fetchCategories({ signal: controller.signal }),
         fetchBudgets({ monthYear: budgetMonthYear, signal: controller.signal }),
         fetchTrends({ months: 6, signal: controller.signal }),
@@ -138,7 +193,7 @@ export default function App() {
       setCategories(catData);
       setBudgets(budgetData);
       setTrends(trendData);
-      setRecurringRules(recData);
+      setRecurringRules(Array.isArray(recData) ? recData : []);
       setDashboardError(null);
       return true;
     } catch (err) {
@@ -162,7 +217,7 @@ export default function App() {
         setInitialDashboardLoading(false);
       }
     }
-  }, [budgetMonthYear, startDate, endDate]);
+  }, [budgetMonthYear, appliedStartDate, appliedEndDate]);
 
   // Load transactions based on provided filters
   const loadTransactions = useCallback(async ({
@@ -180,6 +235,7 @@ export default function App() {
     const controller = new AbortController();
     txAbortRef.current = controller;
     const requestId = ++txRequestIdRef.current;
+    setIsFetchingTransactions(true);
 
     const onExternalAbort = () => controller.abort();
     if (externalSignal) {
@@ -204,9 +260,21 @@ export default function App() {
       if (requestId !== txRequestIdRef.current || controller.signal.aborted) {
         return null;
       }
-      setTransactions(data.items || []);
-      setTotalTransactions(data.total || 0);
+      const items = data.items || [];
+      const total = data.total || 0;
+      if (items.length === 0 && total > 0 && pageOffset > 0) {
+        const fallbackOffset = Math.max(0, Math.floor((total - 1) / PAGE_SIZE) * PAGE_SIZE);
+        if (fallbackOffset !== pageOffset) {
+          setTotalTransactions(total);
+          setHasMore(false);
+          setOffset(fallbackOffset);
+          return null;
+        }
+      }
+      setTransactions(items);
+      setTotalTransactions(total);
       setHasMore(Boolean(data.has_more));
+      setLoadedOffset(pageOffset);
       setTransactionsError(null);
       return true;
     } catch (err) {
@@ -230,6 +298,7 @@ export default function App() {
         txAbortRef.current = null;
       }
       if (!controller.signal.aborted && requestId === txRequestIdRef.current) {
+        setIsFetchingTransactions(false);
         setInitialTxLoading(false);
       }
     }
@@ -269,15 +338,15 @@ export default function App() {
       search: debouncedSearch,
       type: selectedType,
       category: selectedCategory,
-      startDate,
-      endDate,
+      startDate: appliedStartDate,
+      endDate: appliedEndDate,
       offset,
       signal: effectController.signal,
     });
     return () => {
       effectController.abort();
     };
-  }, [debouncedSearch, selectedType, selectedCategory, startDate, endDate, offset, loadTransactions]);
+  }, [debouncedSearch, selectedType, selectedCategory, appliedStartDate, appliedEndDate, offset, loadTransactions]);
 
   // Refresh handler
   const handleRefresh = async () => {
@@ -294,8 +363,8 @@ export default function App() {
           search,
           type: selectedType,
           category: selectedCategory,
-          startDate,
-          endDate,
+          startDate: appliedStartDate,
+          endDate: appliedEndDate,
           offset,
         }),
       ]);
@@ -339,8 +408,8 @@ export default function App() {
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
-          startDate,
-          endDate,
+          startDate: appliedStartDate,
+          endDate: appliedEndDate,
           offset,
         }),
         formData.type === 'expense' ? fetchBudgets({ monthYear: txMonthYear }) : Promise.resolve([]),
@@ -383,21 +452,48 @@ export default function App() {
       await deleteTransaction(deletingTransaction.id);
       showToast('Transaction deleted successfully', 'success');
       setDeletingTransaction(null);
+      const shouldStepBackPage = transactions.length === 1 && offset > 0;
+      const targetOffset = shouldStepBackPage ? Math.max(0, offset - PAGE_SIZE) : offset;
+      if (shouldStepBackPage) {
+        skipNextTxEffectRef.current = true;
+        setOffset(targetOffset);
+      }
       await Promise.all([
         loadDashboardData(),
         loadTransactions({
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
-          startDate,
-          endDate,
-          offset,
+          startDate: appliedStartDate,
+          endDate: appliedEndDate,
+          offset: targetOffset,
         }),
       ]);
     } catch (err) {
       showToast(err.message || 'Failed to delete transaction', 'error');
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  // Update date filters only applying valid ranges to API requests and summary context
+  const handleStartDateChange = (rawValue) => {
+    const nextStart = typeof rawValue === 'string' ? rawValue.trim() : '';
+    setStartDate(nextStart);
+    if (!getDateRangeError(nextStart, endDate)) {
+      setAppliedStartDate(nextStart);
+      setAppliedEndDate(endDate);
+      setOffset(0);
+    }
+  };
+
+  const handleEndDateChange = (rawValue) => {
+    const nextEnd = typeof rawValue === 'string' ? rawValue.trim() : '';
+    setEndDate(nextEnd);
+    if (!getDateRangeError(startDate, nextEnd)) {
+      setAppliedStartDate(startDate);
+      setAppliedEndDate(nextEnd);
+      setOffset(0);
     }
   };
 
@@ -409,6 +505,8 @@ export default function App() {
     setSelectedCategory('all');
     setStartDate('');
     setEndDate('');
+    setAppliedStartDate('');
+    setAppliedEndDate('');
     setOffset(0);
   };
 
@@ -453,7 +551,7 @@ export default function App() {
     }
   };
 
-  // Refresh dashboard after CSV import
+  // Refresh dashboard after CSV import while preserving active date range and pagination
   const handleImportComplete = async (result) => {
     await Promise.all([
       loadDashboardData(),
@@ -461,6 +559,9 @@ export default function App() {
         search: debouncedSearch,
         type: selectedType,
         category: selectedCategory,
+        startDate: appliedStartDate,
+        endDate: appliedEndDate,
+        offset,
       }),
     ]);
     showToast(`Imported ${result.imported_count} transaction(s)`, 'success');
@@ -515,8 +616,8 @@ export default function App() {
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
-          startDate,
-          endDate,
+          startDate: appliedStartDate,
+          endDate: appliedEndDate,
           offset,
         }),
       ]);
@@ -570,7 +671,12 @@ export default function App() {
           )}
 
           {/* Metric KPI Summary Cards */}
-          <SummaryCards summary={summary} loading={loading} />
+          <SummaryCards
+            summary={summary}
+            loading={loading}
+            startDate={appliedStartDate}
+            endDate={appliedEndDate}
+          />
 
           {/* Analytics & Ledger Section */}
           <div className="dashboard-grid">
@@ -604,6 +710,8 @@ export default function App() {
                   budgets={budgets}
                   budgetMonthYear={budgetMonthYear}
                   onOpenBudgetModal={() => setIsBudgetModalOpen(true)}
+                  startDate={appliedStartDate}
+                  endDate={appliedEndDate}
                 />
               ) : (
                 <MonthlyTrendChart trends={trends} />
@@ -629,15 +737,10 @@ export default function App() {
                   setOffset(0);
                 }}
                 startDate={startDate}
-                setStartDate={(val) => {
-                  setStartDate(val);
-                  setOffset(0);
-                }}
+                setStartDate={handleStartDateChange}
                 endDate={endDate}
-                setEndDate={(val) => {
-                  setEndDate(val);
-                  setOffset(0);
-                }}
+                setEndDate={handleEndDateChange}
+                dateRangeError={dateRangeError}
                 categories={categories}
                 onResetFilters={handleResetFilters}
               />
@@ -648,9 +751,15 @@ export default function App() {
                 totalCount={totalTransactions}
                 pageSize={PAGE_SIZE}
                 currentOffset={offset}
+                loadedOffset={loadedOffset}
                 hasMore={hasMore}
-                onPageChange={(nextOffset) => setOffset(nextOffset)}
+                onPageChange={(nextOffset) => {
+                  if (!isFetchingTransactions) {
+                    setOffset(nextOffset);
+                  }
+                }}
                 loading={loading}
+                isFetching={isFetchingTransactions}
                 onEdit={handleOpenEditModal}
                 onDelete={(tx) => setDeletingTransaction(tx)}
                 onOpenAddModal={handleOpenAddModal}

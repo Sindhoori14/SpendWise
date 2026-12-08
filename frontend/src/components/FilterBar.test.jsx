@@ -20,9 +20,9 @@ describe('FilterBar date-range controls & period context', () => {
     globalThis.ResizeObserver = originalResizeObserver;
   });
 
-  it('renders accessible From/To date inputs and notifies handlers on change', () => {
-    const onStartDateChange = vi.fn();
-    const onEndDateChange = vi.fn();
+  it('renders accessible Start/End date inputs and notifies handlers on change', () => {
+    const setStartDate = vi.fn();
+    const setEndDate = vi.fn();
 
     render(
       <FilterBar
@@ -34,29 +34,32 @@ describe('FilterBar date-range controls & period context', () => {
         setSelectedCategory={vi.fn()}
         startDate="2026-10-01"
         endDate="2026-10-31"
-        onStartDateChange={onStartDateChange}
-        onEndDateChange={onEndDateChange}
+        setStartDate={setStartDate}
+        setEndDate={setEndDate}
         categories={['Salary', 'Groceries']}
         onResetFilters={vi.fn()}
       />
     );
 
-    const fromInput = screen.getByLabelText('From');
-    const toInput = screen.getByLabelText('To');
+    const fromInput = screen.getByLabelText('Start date');
+    const toInput = screen.getByLabelText('End date');
     expect(fromInput).toHaveAttribute('type', 'date');
     expect(fromInput).toHaveValue('2026-10-01');
+    expect(fromInput).toHaveAttribute('max', '2026-10-31');
     expect(fromInput).toHaveAttribute('aria-invalid', 'false');
     expect(fromInput).not.toHaveAttribute('aria-describedby');
 
     expect(toInput).toHaveAttribute('type', 'date');
     expect(toInput).toHaveValue('2026-10-31');
+    expect(toInput).toHaveAttribute('min', '2026-10-01');
     expect(toInput).toHaveAttribute('aria-invalid', 'false');
+    expect(toInput).not.toHaveAttribute('aria-describedby');
 
     fireEvent.change(fromInput, { target: { value: '2026-10-05' } });
     fireEvent.change(toInput, { target: { value: '2026-10-20' } });
 
-    expect(onStartDateChange).toHaveBeenCalledWith('2026-10-05');
-    expect(onEndDateChange).toHaveBeenCalledWith('2026-10-20');
+    expect(setStartDate).toHaveBeenCalledWith('2026-10-05');
+    expect(setEndDate).toHaveBeenCalledWith('2026-10-20');
   });
 
   it('renders inline validation error with role="alert" and aria-invalid when dateRangeError is present', () => {
@@ -70,8 +73,8 @@ describe('FilterBar date-range controls & period context', () => {
         setSelectedCategory={vi.fn()}
         startDate="2026-10-20"
         endDate="2026-10-10"
-        onStartDateChange={vi.fn()}
-        onEndDateChange={vi.fn()}
+        setStartDate={vi.fn()}
+        setEndDate={vi.fn()}
         dateRangeError="Start date cannot be later than end date."
         categories={[]}
         onResetFilters={vi.fn()}
@@ -82,8 +85,8 @@ describe('FilterBar date-range controls & period context', () => {
     expect(alert).toHaveTextContent('Start date cannot be later than end date.');
     expect(alert).toHaveAttribute('id', 'filter-date-range-error');
 
-    const fromInput = screen.getByLabelText('From');
-    const toInput = screen.getByLabelText('To');
+    const fromInput = screen.getByLabelText('Start date');
+    const toInput = screen.getByLabelText('End date');
     expect(fromInput).toHaveAttribute('aria-invalid', 'true');
     expect(fromInput).toHaveAttribute('aria-describedby', 'filter-date-range-error');
     expect(toInput).toHaveAttribute('aria-invalid', 'true');
@@ -103,8 +106,8 @@ describe('FilterBar date-range controls & period context', () => {
         setSelectedCategory={vi.fn()}
         startDate=""
         endDate=""
-        onStartDateChange={vi.fn()}
-        onEndDateChange={vi.fn()}
+        setStartDate={vi.fn()}
+        setEndDate={vi.fn()}
         categories={[]}
         onResetFilters={onResetFilters}
       />
@@ -122,8 +125,8 @@ describe('FilterBar date-range controls & period context', () => {
         setSelectedCategory={vi.fn()}
         startDate="2026-10-01"
         endDate=""
-        onStartDateChange={vi.fn()}
-        onEndDateChange={vi.fn()}
+        setStartDate={vi.fn()}
+        setEndDate={vi.fn()}
         categories={[]}
         onResetFilters={onResetFilters}
       />
