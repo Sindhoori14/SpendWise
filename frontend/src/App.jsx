@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import Header from './components/Header';
 import SummaryCards from './components/SummaryCards';
 import CategoryChart from './components/CategoryChart';
+import MonthlyTrendChart from './components/MonthlyTrendChart';
 import FilterBar from './components/FilterBar';
 import TransactionList from './components/TransactionList';
 import TransactionModal from './components/TransactionModal';
@@ -10,6 +11,7 @@ import BudgetModal from './components/BudgetModal';
 import Toast from './components/Toast';
 import {
   fetchSummary,
+  fetchTrends,
   fetchTransactions,
   fetchCategories,
   createTransaction,
@@ -34,6 +36,8 @@ function getCurrentMonthYear() {
 
 export default function App() {
   const [summary, setSummary] = useState(null);
+  const [trends, setTrends] = useState([]);
+  const [activeChartTab, setActiveChartTab] = useState('category');
   const [transactions, setTransactions] = useState([]);
   const [categories, setCategories] = useState([]);
   const [budgets, setBudgets] = useState([]);
@@ -87,10 +91,11 @@ export default function App() {
     const requestId = ++dashboardRequestIdRef.current;
 
     try {
-      const [sumData, catData, budgetData] = await Promise.all([
+      const [sumData, catData, budgetData, trendData] = await Promise.all([
         fetchSummary({ signal: controller.signal }),
         fetchCategories({ signal: controller.signal }),
         fetchBudgets({ monthYear: budgetMonthYear, signal: controller.signal }),
+        fetchTrends({ months: 6, signal: controller.signal }),
       ]);
       if (requestId !== dashboardRequestIdRef.current || controller.signal.aborted) {
         return null;
@@ -98,6 +103,7 @@ export default function App() {
       setSummary(sumData);
       setCategories(catData);
       setBudgets(budgetData);
+      setTrends(trendData);
       setDashboardError(null);
       return true;
     } catch (err) {
@@ -411,15 +417,40 @@ export default function App() {
 
           {/* Analytics & Ledger Section */}
           <div className="dashboard-grid">
-            {/* Left: Spending by Category Chart */}
+            {/* Left: Analytics Chart Column with View Tabs */}
             <div className="dashboard-chart-col">
-              <CategoryChart
-                categoryBreakdown={summary?.category_breakdown || []}
-                totalExpenses={summary?.total_expenses || 0}
-                budgets={budgets}
-                budgetMonthYear={budgetMonthYear}
-                onOpenBudgetModal={() => setIsBudgetModalOpen(true)}
-              />
+              <div className="chart-view-tabs" role="tablist" aria-label="Analytics view">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeChartTab === 'category'}
+                  className={`chart-view-tab ${activeChartTab === 'category' ? 'active' : ''}`}
+                  onClick={() => setActiveChartTab('category')}
+                >
+                  Category Breakdown
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeChartTab === 'trends'}
+                  className={`chart-view-tab ${activeChartTab === 'trends' ? 'active' : ''}`}
+                  onClick={() => setActiveChartTab('trends')}
+                >
+                  Monthly Cashflow Trends
+                </button>
+              </div>
+
+              {activeChartTab === 'category' ? (
+                <CategoryChart
+                  categoryBreakdown={summary?.category_breakdown || []}
+                  totalExpenses={summary?.total_expenses || 0}
+                  budgets={budgets}
+                  budgetMonthYear={budgetMonthYear}
+                  onOpenBudgetModal={() => setIsBudgetModalOpen(true)}
+                />
+              ) : (
+                <MonthlyTrendChart trends={trends} />
+              )}
             </div>
 
             {/* Right: Transactions Ledger & Filter Toolbar */}
