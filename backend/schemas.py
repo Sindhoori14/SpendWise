@@ -323,5 +323,8 @@ class BudgetUpdate(BaseModel):
 class BudgetResponse(BudgetBase):
     id: int
     created_at: Optional[datetime] = None
+    spent: float = 0.0
+    remaining: float = 0.0
+    utilization_percentage: float = 0.0
 
     model_config = ConfigDict(from_attributes=True)

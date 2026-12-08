@@ -41,26 +41,32 @@ def handle_db_errors(action_label: str):
 
 try:
     from backend.database import engine, get_db, Base
-    from backend.models import Transaction
+    from backend.models import Transaction, Budget
     from backend.schemas import (
         TransactionCreate,
         TransactionUpdate,
         TransactionResponse,
         SummaryResponse,
         PaginatedTransactionsResponse,
+        BudgetCreate,
+        BudgetUpdate,
+        BudgetResponse,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
     from backend import crud
 except ImportError:
     from database import engine, get_db, Base
-    from models import Transaction
+    from models import Transaction, Budget
     from schemas import (
         TransactionCreate,
         TransactionUpdate,
         TransactionResponse,
         SummaryResponse,
         PaginatedTransactionsResponse,
+        BudgetCreate,
+        BudgetUpdate,
+        BudgetResponse,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
@@ -322,3 +328,56 @@ def get_categories(db: Session = Depends(get_db)):
     """Get list of standard and custom categories."""
     with handle_db_errors("listing categories"):
         return crud.get_categories(db=db)
+
+
+@app.get("/api/budgets", response_model=List[BudgetResponse], tags=["Budgets"])
+def list_budgets(
+    month_year: Optional[str] = Query(None, description="Filter by month (YYYY-MM)"),
+    db: Session = Depends(get_db),
+):
+    """List monthly category budgets with live spending utilization."""
+    with handle_db_errors("listing budgets"):
+        return crud.get_budgets(db=db, month_year=month_year)
+
+
+@app.post("/api/budgets", response_model=BudgetResponse, status_code=status.HTTP_201_CREATED, tags=["Budgets"])
+def create_budget(
+    budget_in: BudgetCreate,
+    db: Session = Depends(get_db),
+):
+    """Create a monthly category budget limit."""
+    with handle_db_errors("creating budget"):
+        return crud.create_budget(db=db, budget=budget_in)
+
+
+@app.put("/api/budgets/{budget_id}", response_model=BudgetResponse, tags=["Budgets"])
+def update_budget(
+    budget_id: int,
+    budget_in: BudgetUpdate,
+    db: Session = Depends(get_db),
+):
+    """Update an existing monthly category budget."""
+    with handle_db_errors("updating budget"):
+        updated = crud.update_budget(db=db, budget_id=budget_id, budget_update=budget_in)
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Budget with ID {budget_id} not found",
+        )
+    return updated
+
+
+@app.delete("/api/budgets/{budget_id}", status_code=status.HTTP_200_OK, tags=["Budgets"])
+def delete_budget(
+    budget_id: int,
+    db: Session = Depends(get_db),
+):
+    """Delete a monthly category budget by ID."""
+    with handle_db_errors("deleting budget"):
+        success = crud.delete_budget(db=db, budget_id=budget_id)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Budget with ID {budget_id} not found",
+        )
+    return {"message": "Budget deleted successfully", "id": budget_id}
