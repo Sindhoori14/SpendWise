@@ -2092,6 +2092,39 @@ def test_recurring_api_endpoints():
         print("[PASS] Verified /api/recurring CRUD and /api/recurring/process endpoints")
 
 
+def test_exporter_unicode_and_multiline_edge_cases():
+    import csv
+    import io
+
+    try:
+        from backend.exporter import serialize_transactions_csv, serialize_transactions_json
+    except ImportError:
+        from exporter import serialize_transactions_csv, serialize_transactions_json
+
+    records = [
+        {
+            "id": 101,
+            "title": "किराना • ₹1,250 🛒",
+            "amount": 1250.456,
+            "type": "expense",
+            "category": "Groceries",
+            "date": "2027-10-10",
+            "description": "Line 1\nLine 2, with comma",
+            "created_at": None,
+        }
+    ]
+    csv_rows = list(csv.DictReader(io.StringIO(serialize_transactions_csv(records).getvalue())))
+    assert len(csv_rows) == 1
+    assert csv_rows[0]["title"] == "किराना • ₹1,250 🛒"
+    assert csv_rows[0]["amount"] == "1250.46"
+    assert csv_rows[0]["description"] == "Line 1\nLine 2, with comma"
+
+    json_rows = json.loads(serialize_transactions_json(records).getvalue().decode("utf-8"))
+    assert json_rows[0]["title"] == "किराना • ₹1,250 🛒"
+    assert json_rows[0]["amount"] == 1250.46
+    print("[PASS] Verified exporter Unicode, multiline, and dict-input edge cases")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2121,4 +2154,5 @@ if __name__ == "__main__":
     test_recurring_model_and_schemas()
     test_recurring_scheduler()
     test_recurring_api_endpoints()
+    test_exporter_unicode_and_multiline_edge_cases()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
