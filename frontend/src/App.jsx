@@ -20,6 +20,7 @@ import {
   updateBudget,
   deleteBudget,
 } from './api';
+import { formatCurrency } from './utils/formatters';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -266,20 +267,44 @@ export default function App() {
     try {
       if (editingTransaction) {
         await updateTransaction(editingTransaction.id, formData);
-        showToast('Transaction updated successfully', 'success');
       } else {
         await createTransaction(formData);
-        showToast('Transaction added successfully', 'success');
       }
-      // Refresh both summary and transactions list
-      await Promise.all([
+
+      const txMonthYear = formData.date ? formData.date.slice(0, 7) : budgetMonthYear;
+      const [, , monthBudgets] = await Promise.all([
         loadDashboardData(),
         loadTransactions({
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
         }),
+        formData.type === 'expense' ? fetchBudgets({ monthYear: txMonthYear }) : Promise.resolve([]),
       ]);
+
+      const matchedBudget =
+        formData.type === 'expense'
+          ? monthBudgets.find(
+              (b) => b.category.toLowerCase() === formData.category.trim().toLowerCase()
+            )
+          : null;
+
+      if (matchedBudget && matchedBudget.utilization_percentage >= 100) {
+        showToast(
+          `Budget exceeded for ${matchedBudget.category} (${matchedBudget.utilization_percentage}% used: ${formatCurrency(matchedBudget.spent)} / ${formatCurrency(matchedBudget.monthly_limit)})`,
+          'error'
+        );
+      } else if (matchedBudget && matchedBudget.utilization_percentage >= 80) {
+        showToast(
+          `Budget alert: ${matchedBudget.category} reached ${matchedBudget.utilization_percentage}% of ${formatCurrency(matchedBudget.monthly_limit)} cap`,
+          'warning'
+        );
+      } else {
+        showToast(
+          editingTransaction ? 'Transaction updated successfully' : 'Transaction added successfully',
+          'success'
+        );
+      }
     } catch (err) {
       showToast(err.message || 'Operation failed', 'error');
       throw err;

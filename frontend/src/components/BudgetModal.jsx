@@ -215,34 +215,46 @@ export default function BudgetModal({
             </p>
           ) : (
             <div className="budget-modal-list">
-              {monthBudgets.map((b) => (
-                <div key={b.id} className="budget-modal-item">
-                  <div className="budget-modal-item-info">
-                    <span className="budget-modal-cat">{b.category}</span>
-                    <span className="budget-modal-meta">
-                      {formatCurrency(b.spent)} spent of {formatCurrency(b.monthly_limit)} ({b.utilization_percentage}%)
-                    </span>
+              {monthBudgets.map((b) => {
+                const isExceeded = b.utilization_percentage >= 100;
+                const isWarning = b.utilization_percentage >= 80 && !isExceeded;
+                const badgeClass = isExceeded
+                  ? 'budget-pct-danger'
+                  : isWarning
+                    ? 'budget-pct-warning'
+                    : '';
+                return (
+                  <div key={b.id} className="budget-modal-item">
+                    <div className="budget-modal-item-info">
+                      <span className="budget-modal-cat">{b.category}</span>
+                      <span className="budget-modal-meta">
+                        {formatCurrency(b.spent)} spent of {formatCurrency(b.monthly_limit)}{' '}
+                        <span className={`budget-pct-badge ${badgeClass}`}>
+                          {b.utilization_percentage}%
+                        </span>
+                      </span>
+                    </div>
+                    <div className="budget-modal-item-actions">
+                      <button
+                        type="button"
+                        className="btn-icon-sm"
+                        onClick={() => handleStartEdit(b)}
+                        title="Edit budget"
+                      >
+                        <Edit2 size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-icon-sm btn-danger-icon"
+                        onClick={() => onDeleteBudget(b.id)}
+                        title="Delete budget"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
-                  <div className="budget-modal-item-actions">
-                    <button
-                      type="button"
-                      className="btn-icon-sm"
-                      onClick={() => handleStartEdit(b)}
-                      title="Edit budget"
-                    >
-                      <Edit2 size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-icon-sm btn-danger-icon"
-                      onClick={() => onDeleteBudget(b.id)}
-                      title="Delete budget"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
