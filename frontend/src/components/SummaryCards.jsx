@@ -123,8 +123,20 @@ export default function SummaryCards({ summary, loading, startDate = '', endDate
                 style={{ width: `${Math.max(0, Math.min(100, savingsRate))}%` }}
               ></div>
             </div>
-            <span className="card-meta">
-              {savingsRate >= 20 ? 'Target achieved (>20%)' : 'Watch your spending'}
+            <span
+              className={`status-badge ${
+                savingsRate >= 20
+                  ? 'badge-positive'
+                  : savingsRate >= 0
+                    ? 'budget-pct-warning'
+                    : 'badge-negative'
+              }`}
+            >
+              {savingsRate >= 20
+                ? 'Target achieved (≥20%)'
+                : savingsRate >= 0
+                  ? 'Moderate (<20%)'
+                  : 'Overspending'}
             </span>
           </div>
         </div>
