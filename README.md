@@ -183,6 +183,7 @@ cd d:\SpendWise
 |---|---|---|
 | `GET` | `/api/health` | Health check and server status |
 | `GET` | `/api/summary` | Net balance, total income, total expenses, category breakdown |
+| `GET` | `/api/trends` | Monthly income, expenses, and net savings trends (`months`) |
 | `GET` | `/api/transactions` | List transactions with `search`, `type`, and `category` filters |
 | `POST` | `/api/transactions` | Create a new transaction |
 | `GET` | `/api/transactions/{id}` | Retrieve a transaction by ID |
