@@ -1,36 +1,50 @@
-import { Search, X, Filter, RotateCcw } from 'lucide-react';
+import { Search, X, Filter, RotateCcw, AlertCircle } from 'lucide-react';
 
 export default function FilterBar({
-  search,
+  search = '',
   setSearch,
-  selectedType,
+  selectedType = 'all',
   setSelectedType,
-  selectedCategory,
+  selectedCategory = 'all',
   setSelectedCategory,
-  categories,
+  startDate = '',
+  endDate = '',
+  onStartDateChange,
+  onEndDateChange,
+  dateRangeError = null,
+  categories = [],
   onResetFilters,
 }) {
-  const isFiltered = search.trim() !== '' || selectedType !== 'all' || selectedCategory !== 'all';
+  const isFiltered =
+    search.trim() !== '' ||
+    selectedType !== 'all' ||
+    selectedCategory !== 'all' ||
+    startDate.trim() !== '' ||
+    endDate.trim() !== '';
+
+  const dateErrorId = dateRangeError ? 'filter-date-range-error' : undefined;
 
   return (
     <div className="filter-toolbar">
       {/* Search Input */}
       <div className="search-input-wrapper">
-        <Search size={18} className="search-icon" />
+        <Search size={18} className="search-icon" aria-hidden="true" />
         <input
           type="text"
           className="search-input"
           placeholder="Search by title, category, notes..."
+          aria-label="Search transactions"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
         {search && (
           <button
+            type="button"
             className="search-clear-btn"
             onClick={() => setSearch('')}
             aria-label="Clear search"
           >
-            <X size={15} />
+            <X size={15} aria-hidden="true" />
           </button>
         )}
       </div>
@@ -63,9 +77,10 @@ export default function FilterBar({
 
         {/* Category Dropdown */}
         <div className="category-select-wrapper">
-          <Filter size={15} className="select-icon" />
+          <Filter size={15} className="select-icon" aria-hidden="true" />
           <select
             className="category-dropdown"
+            aria-label="Filter by category"
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
           >
@@ -78,6 +93,39 @@ export default function FilterBar({
           </select>
         </div>
 
+        {/* Date Range Inputs */}
+        <div className="date-range-controls">
+          <div className="date-filter-field">
+            <label className="date-filter-label" htmlFor="filter-start-date">
+              From
+            </label>
+            <input
+              id="filter-start-date"
+              type="date"
+              className={`date-filter-input ${dateRangeError ? 'input-error' : ''}`}
+              value={startDate}
+              onChange={(e) => onStartDateChange?.(e.target.value)}
+              aria-invalid={Boolean(dateRangeError)}
+              aria-describedby={dateErrorId}
+            />
+          </div>
+
+          <div className="date-filter-field">
+            <label className="date-filter-label" htmlFor="filter-end-date">
+              To
+            </label>
+            <input
+              id="filter-end-date"
+              type="date"
+              className={`date-filter-input ${dateRangeError ? 'input-error' : ''}`}
+              value={endDate}
+              onChange={(e) => onEndDateChange?.(e.target.value)}
+              aria-invalid={Boolean(dateRangeError)}
+              aria-describedby={dateErrorId}
+            />
+          </div>
+        </div>
+
         {/* Reset Filter Button */}
         {isFiltered && (
           <button
@@ -86,11 +134,18 @@ export default function FilterBar({
             onClick={onResetFilters}
             title="Reset filters"
           >
-            <RotateCcw size={14} />
+            <RotateCcw size={14} aria-hidden="true" />
             <span>Reset</span>
           </button>
         )}
       </div>
+
+      {dateRangeError && (
+        <p id="filter-date-range-error" className="filter-date-error" role="alert">
+          <AlertCircle size={14} aria-hidden="true" />
+          <span>{dateRangeError}</span>
+        </p>
+      )}
     </div>
   );
 }

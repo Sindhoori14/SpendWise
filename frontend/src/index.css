@@ -1565,3 +1565,70 @@ html, body {
     justify-content: center;
   }
 }
+
+
+/* Date-Range Filter Controls */
+.date-range-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.date-filter-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.date-filter-label {
+  font-size: 0.775rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.date-filter-input {
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-card);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-main);
+  outline: none;
+  transition: var(--transition);
+}
+
+.date-filter-input:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+}
+
+.filter-date-error {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--expense-color);
+  margin-top: 0.1rem;
+}
+
+@media (max-width: 640px) {
+  .date-range-controls {
+    width: 100%;
+  }
+
+  .date-filter-field {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
+  .date-filter-input {
+    width: 100%;
+    min-width: 0;
+  }
+}
