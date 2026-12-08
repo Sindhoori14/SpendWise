@@ -2,6 +2,31 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import App from './App';
 
+let latestTransactionListProps = null;
+let latestFilterBarProps = null;
+
+vi.mock('./components/FilterBar', async () => {
+  const actual = await vi.importActual('./components/FilterBar');
+  const RealFilterBar = actual.default;
+  return {
+    default: function FilterBarSpy(props) {
+      latestFilterBarProps = props;
+      return <RealFilterBar {...props} />;
+    },
+  };
+});
+
+vi.mock('./components/TransactionList', async () => {
+  const actual = await vi.importActual('./components/TransactionList');
+  const RealTransactionList = actual.default;
+  return {
+    default: function TransactionListSpy(props) {
+      latestTransactionListProps = props;
+      return <RealTransactionList {...props} />;
+    },
+  };
+});
+
 const MOCK_SUMMARY = {
   total_income: 110000,
   total_expenses: 34720,
@@ -43,6 +68,16 @@ const MOCK_TRANSACTIONS = [
   },
 ];
 
+function paginatedPayload(items = MOCK_TRANSACTIONS, { total = items.length, limit = 50, offset = 0, hasMore = false } = {}) {
+  return {
+    items,
+    total,
+    limit,
+    offset,
+    has_more: hasMore,
+  };
+}
+
 function jsonResponse(data, status = 200) {
   return Promise.resolve({
     ok: status >= 200 && status < 300,
@@ -62,11 +97,13 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-describe('App fetch lifecycle & performance', () => {
+describe('App fetch lifecycle, pagination state & performance', () => {
   const originalFetch = globalThis.fetch;
   const originalResizeObserver = globalThis.ResizeObserver;
 
   beforeEach(() => {
+    latestTransactionListProps = null;
+    latestFilterBarProps = null;
     globalThis.ResizeObserver = class {
       observe() {}
       unobserve() {}
@@ -75,7 +112,9 @@ describe('App fetch lifecycle & performance', () => {
     globalThis.fetch = vi.fn((url) => {
       if (url.includes('/api/summary')) return jsonResponse(MOCK_SUMMARY);
       if (url.includes('/api/categories')) return jsonResponse(MOCK_CATEGORIES);
-      if (url.includes('/api/transactions')) return jsonResponse(MOCK_TRANSACTIONS);
+      if (url.includes('/api/transactions/paginated')) {
+        return jsonResponse(paginatedPayload(MOCK_TRANSACTIONS));
+      }
       return jsonResponse({});
     });
   });
@@ -87,7 +126,7 @@ describe('App fetch lifecycle & performance', () => {
     globalThis.ResizeObserver = originalResizeObserver;
   });
 
-  it('loads dashboard summary, categories, and transactions once on initial mount', async () => {
+  it('loads dashboard summary, categories, and paginated transactions once on initial mount', async () => {
     render(<App />);
 
     expect(await screen.findByText('₹75,280.00')).toBeInTheDocument();
@@ -98,7 +137,13 @@ describe('App fetch lifecycle & performance', () => {
     const urls = globalThis.fetch.mock.calls.map((call) => call[0]);
     expect(urls.filter((u) => u === '/api/summary')).toHaveLength(1);
     expect(urls.filter((u) => u === '/api/categories')).toHaveLength(1);
-    expect(urls.filter((u) => u === '/api/transactions')).toHaveLength(1);
+    expect(urls.filter((u) => u === '/api/transactions/paginated?limit=50&offset=0')).toHaveLength(1);
+
+    expect(latestTransactionListProps.limit).toBe(50);
+    expect(latestTransactionListProps.offset).toBe(0);
+    expect(latestTransactionListProps.total).toBe(2);
+    expect(latestTransactionListProps.hasMore).toBe(false);
+    expect(latestTransactionListProps.isFetching).toBe(false);
   });
 
   it('debounces search input (~250ms) and does not refetch summary or categories or flash KPI skeletons', async () => {
@@ -122,17 +167,14 @@ describe('App fetch lifecycle & performance', () => {
     fireEvent.change(searchInput, { target: { value: 'gro' } });
 
     expect(globalThis.fetch).toHaveBeenCalledTimes(3);
-    // KPI values remain visible without flashing skeleton placeholders
     expect(screen.getByText('₹75,280.00')).toBeInTheDocument();
     expect(screen.queryByText('₹...,...')).not.toBeInTheDocument();
 
-    // Before 250ms expires, still no extra request
     await act(async () => {
       vi.advanceTimersByTime(200);
     });
     expect(globalThis.fetch).toHaveBeenCalledTimes(3);
 
-    // At 250ms, exactly one filtered transaction request fires
     await act(async () => {
       vi.advanceTimersByTime(50);
       await Promise.resolve();
@@ -140,11 +182,10 @@ describe('App fetch lifecycle & performance', () => {
 
     const urls = globalThis.fetch.mock.calls.map((call) => call[0]);
     expect(urls).toHaveLength(4);
-    expect(urls[3]).toBe('/api/transactions?search=gro');
+    expect(urls[3]).toBe('/api/transactions/paginated?search=gro&limit=50&offset=0');
     expect(urls.filter((u) => u === '/api/summary')).toHaveLength(1);
     expect(urls.filter((u) => u === '/api/categories')).toHaveLength(1);
 
-    // Changing type and category filters also only queries /api/transactions
     fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));
     await act(async () => {
       await Promise.resolve();
@@ -159,7 +200,7 @@ describe('App fetch lifecycle & performance', () => {
     expect(allUrls.filter((u) => u === '/api/summary')).toHaveLength(1);
     expect(allUrls.filter((u) => u === '/api/categories')).toHaveLength(1);
     expect(allUrls[allUrls.length - 1]).toBe(
-      '/api/transactions?search=gro&type=expense&category=Groceries'
+      '/api/transactions/paginated?search=gro&type=expense&category=Groceries&limit=50&offset=0'
     );
     expect(screen.getByText('₹75,280.00')).toBeInTheDocument();
   });
@@ -172,22 +213,23 @@ describe('App fetch lifecycle & performance', () => {
     globalThis.fetch = vi.fn((url, options) => {
       if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
       if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
-      if (url === '/api/transactions') return jsonResponse(MOCK_TRANSACTIONS);
-      if (url === '/api/transactions?type=income') {
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return jsonResponse(paginatedPayload(MOCK_TRANSACTIONS));
+      }
+      if (url === '/api/transactions/paginated?type=income&limit=50&offset=0') {
         capturedTxSignals.push(options?.signal);
         return slowIncomeDeferred.promise;
       }
-      if (url === '/api/transactions?type=expense') {
+      if (url === '/api/transactions/paginated?type=expense&limit=50&offset=0') {
         capturedTxSignals.push(options?.signal);
         return fastExpenseDeferred.promise;
       }
-      return jsonResponse([]);
+      return jsonResponse(paginatedPayload([]));
     });
 
     render(<App />);
     await screen.findByText('Monthly Salary');
 
-    // Trigger slow Income request, then immediately supersede with Expenses request
     fireEvent.click(screen.getByRole('button', { name: 'Income' }));
     fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));
 
@@ -195,12 +237,11 @@ describe('App fetch lifecycle & performance', () => {
     expect(capturedTxSignals[0].aborted).toBe(true);
     expect(capturedTxSignals[1].aborted).toBe(false);
 
-    // Fast newer request resolves first
     await act(async () => {
       fastExpenseDeferred.resolve({
         ok: true,
         status: 200,
-        json: async () => [
+        json: async () => paginatedPayload([
           {
             id: 20,
             title: 'Latest Expense Result',
@@ -210,18 +251,17 @@ describe('App fetch lifecycle & performance', () => {
             date: '2026-10-12',
             description: null,
           },
-        ],
+        ]),
       });
     });
 
     expect(await screen.findByText('Latest Expense Result')).toBeInTheDocument();
 
-    // Slower stale request resolves afterward (simulating a transport ignoring AbortSignal)
     await act(async () => {
       slowIncomeDeferred.resolve({
         ok: true,
         status: 200,
-        json: async () => [
+        json: async () => paginatedPayload([
           {
             id: 10,
             title: 'Stale Income Result',
@@ -231,7 +271,7 @@ describe('App fetch lifecycle & performance', () => {
             date: '2026-10-01',
             description: null,
           },
-        ],
+        ]),
       });
     });
 
@@ -239,7 +279,6 @@ describe('App fetch lifecycle & performance', () => {
     expect(screen.queryByText('Stale Income Result')).not.toBeInTheDocument();
     expect(screen.queryByText('Backend Connection Issue')).not.toBeInTheDocument();
 
-    // Explicit AbortError rejection from fetch must not trigger connection error banner
     const abortDeferred = deferred();
     globalThis.fetch.mockImplementationOnce(() => abortDeferred.promise);
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
@@ -252,11 +291,12 @@ describe('App fetch lifecycle & performance', () => {
   it('tracks dashboard and transaction failures independently without one masking the other', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    // Summary fails while transactions succeed
     globalThis.fetch = vi.fn((url) => {
       if (url === '/api/summary') return Promise.reject(new Error('Summary offline'));
       if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
-      if (url === '/api/transactions') return jsonResponse(MOCK_TRANSACTIONS);
+      if (url.startsWith('/api/transactions/paginated')) {
+        return jsonResponse(paginatedPayload(MOCK_TRANSACTIONS));
+      }
       return jsonResponse({});
     });
 
@@ -266,14 +306,12 @@ describe('App fetch lifecycle & performance', () => {
     expect(
       screen.getByText(/Unable to connect to SpendWise backend/i)
     ).toBeInTheDocument();
-    // Successful transactions still render and did not hide dashboardError
     expect(screen.getByText('Monthly Salary')).toBeInTheDocument();
 
-    // Now summary recovers on refresh, but transactions fail
     globalThis.fetch = vi.fn((url) => {
       if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
       if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
-      if (url.startsWith('/api/transactions')) {
+      if (url.startsWith('/api/transactions/paginated')) {
         return Promise.reject(new Error('Transactions offline'));
       }
       return jsonResponse({});
@@ -291,7 +329,6 @@ describe('App fetch lifecycle & performance', () => {
       ).toBeInTheDocument();
     });
 
-    // When both fail, both messages are shown; when both recover, banner clears
     globalThis.fetch = vi.fn(() => Promise.reject(new Error('All offline')));
     fireEvent.click(screen.getByRole('button', { name: 'Retry Connection' }));
 
@@ -307,7 +344,9 @@ describe('App fetch lifecycle & performance', () => {
     globalThis.fetch = vi.fn((url) => {
       if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
       if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
-      if (url.startsWith('/api/transactions')) return jsonResponse(MOCK_TRANSACTIONS);
+      if (url.startsWith('/api/transactions/paginated')) {
+        return jsonResponse(paginatedPayload(MOCK_TRANSACTIONS));
+      }
       return jsonResponse({});
     });
     fireEvent.click(screen.getByRole('button', { name: 'Retry Connection' }));
@@ -325,17 +364,15 @@ describe('App fetch lifecycle & performance', () => {
     render(<App />);
     await screen.findByText('₹75,280.00');
 
-    // Refresh succeeds -> success toast
     fireEvent.click(screen.getByTitle('Refresh data'));
     expect(
       await screen.findByText('Dashboard refreshed successfully')
     ).toBeInTheDocument();
 
-    // Refresh fails partially (transactions endpoint fails) -> error toast, NOT success toast
     globalThis.fetch = vi.fn((url) => {
       if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
       if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
-      if (url.startsWith('/api/transactions')) {
+      if (url.startsWith('/api/transactions/paginated')) {
         return Promise.reject(new Error('Timeout'));
       }
       return jsonResponse({});
@@ -375,9 +412,9 @@ describe('App fetch lifecycle & performance', () => {
     globalThis.fetch = vi.fn((url, options) => {
       if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
       if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
-      if (url.startsWith('/api/transactions')) {
+      if (url.startsWith('/api/transactions/paginated')) {
         txSignals.push({ url, signal: options?.signal });
-        return jsonResponse(MOCK_TRANSACTIONS);
+        return jsonResponse(paginatedPayload(MOCK_TRANSACTIONS));
       }
       return jsonResponse({});
     });
@@ -391,25 +428,27 @@ describe('App fetch lifecycle & performance', () => {
     const searchInput = screen.getByPlaceholderText('Search by title, category, notes...');
     fireEvent.change(searchInput, { target: { value: 'coffee' } });
 
-    // Immediately click Refresh before 250ms debounce fires
     await act(async () => {
       fireEvent.click(screen.getByTitle('Refresh data'));
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    const coffeeCalls = txSignals.filter((c) => c.url === '/api/transactions?search=coffee');
+    const coffeeCalls = txSignals.filter(
+      (c) => c.url === '/api/transactions/paginated?search=coffee&limit=50&offset=0'
+    );
     expect(coffeeCalls).toHaveLength(1);
     expect(coffeeCalls[0].signal.aborted).toBe(false);
     expect(screen.getByText('Dashboard refreshed successfully')).toBeInTheDocument();
 
-    // Advancing past debounce window must not fire a duplicate request
     await act(async () => {
       vi.advanceTimersByTime(300);
       await Promise.resolve();
     });
     expect(
-      txSignals.filter((c) => c.url === '/api/transactions?search=coffee')
+      txSignals.filter(
+        (c) => c.url === '/api/transactions/paginated?search=coffee&limit=50&offset=0'
+      )
     ).toHaveLength(1);
   });
 
@@ -418,20 +457,22 @@ describe('App fetch lifecycle & performance', () => {
     globalThis.fetch = vi.fn((url) => {
       if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
       if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
-      if (url === '/api/transactions') return refreshTxDeferred.promise;
-      if (url === '/api/transactions?type=expense') return jsonResponse([MOCK_TRANSACTIONS[1]]);
-      return jsonResponse({});
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return refreshTxDeferred.promise;
+      }
+      if (url === '/api/transactions/paginated?type=expense&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([MOCK_TRANSACTIONS[1]]));
+      }
+      return jsonResponse(paginatedPayload([]));
     });
 
-    // Initial mount uses immediate response
     globalThis.fetch.mockImplementationOnce(() => jsonResponse(MOCK_SUMMARY))
       .mockImplementationOnce(() => jsonResponse(MOCK_CATEGORIES))
-      .mockImplementationOnce(() => jsonResponse(MOCK_TRANSACTIONS));
+      .mockImplementationOnce(() => jsonResponse(paginatedPayload(MOCK_TRANSACTIONS)));
 
     render(<App />);
     await screen.findByText('Monthly Salary');
 
-    // Start refresh whose /api/transactions stays pending, then immediately change filter
     fireEvent.click(screen.getByTitle('Refresh data'));
     fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));
 
@@ -441,5 +482,705 @@ describe('App fetch lifecycle & performance', () => {
     });
 
     expect(screen.queryByText('Failed to refresh dashboard data')).not.toBeInTheDocument();
+  });
+
+  it('handles page navigation, refreshes current page, and resets offset to 0 when filters change', async () => {
+    vi.useFakeTimers();
+
+    const page1Item = {
+      id: 101,
+      title: 'Page One Salary',
+      amount: 85000,
+      type: 'income',
+      category: 'Salary',
+      date: '2026-10-15',
+      description: null,
+    };
+    const page2Item = {
+      id: 50,
+      title: 'Page Two Groceries',
+      amount: 1200,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-01',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url) => {
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([page1Item], { total: 51, limit: 50, offset: 0, hasMore: true }));
+      }
+      if (url === '/api/transactions/paginated?limit=50&offset=50') {
+        return jsonResponse(paginatedPayload([page2Item], { total: 51, limit: 50, offset: 50, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?type=expense&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([page2Item], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?search=salary&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([page1Item], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      return jsonResponse(paginatedPayload([]));
+    });
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Page One Salary')).toBeInTheDocument();
+    expect(latestTransactionListProps.total).toBe(51);
+    expect(latestTransactionListProps.hasMore).toBe(true);
+    expect(latestTransactionListProps.offset).toBe(0);
+
+    // Navigate to page 2
+    await act(async () => {
+      latestTransactionListProps.onNextPage();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Page Two Groceries')).toBeInTheDocument();
+    expect(latestTransactionListProps.offset).toBe(50);
+    expect(latestTransactionListProps.hasMore).toBe(false);
+
+    // Refresh while on page 2 preserves offset=50
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Refresh data'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const txUrlsAfterRefresh = globalThis.fetch.mock.calls
+      .map((c) => c[0])
+      .filter((u) => u.startsWith('/api/transactions/paginated'));
+    expect(txUrlsAfterRefresh[txUrlsAfterRefresh.length - 1]).toBe(
+      '/api/transactions/paginated?limit=50&offset=50'
+    );
+
+    // Changing type filter resets offset to 0 in a single request (no offset=50 expense request)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latestTransactionListProps.offset).toBe(0);
+    expect(
+      globalThis.fetch.mock.calls.some(
+        (c) => c[0] === '/api/transactions/paginated?type=expense&limit=50&offset=50'
+      )
+    ).toBe(false);
+
+    // Go back to All, navigate to page 2, then type search to verify debounced search resets offset to 0
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'All' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      latestTransactionListProps.onNextPage();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latestTransactionListProps.offset).toBe(50);
+
+    const searchInput = screen.getByPlaceholderText('Search by title, category, notes...');
+    fireEvent.change(searchInput, { target: { value: 'salary' } });
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(latestTransactionListProps.offset).toBe(0);
+    expect(
+      globalThis.fetch.mock.calls.some(
+        (c) => c[0] === '/api/transactions/paginated?search=salary&limit=50&offset=50'
+      )
+    ).toBe(false);
+    expect(screen.getByText('Page One Salary')).toBeInTheDocument();
+
+    // Navigate back to page 1 via Reset
+    fireEvent.click(screen.getByTitle('Reset filters'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latestTransactionListProps.offset).toBe(0);
+  });
+
+  it('moves to the previous valid page when deleting the only transaction on a later page', async () => {
+    let deleted = false;
+    const page1Tx = {
+      id: 101,
+      title: 'Page 1 Item',
+      amount: 500,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-15',
+      description: null,
+    };
+    const page2OnlyTx = {
+      id: 102,
+      title: 'Sole Page 2 Item',
+      amount: 300,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-01',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url, options) => {
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/transactions/102' && options?.method === 'DELETE') {
+        deleted = true;
+        return jsonResponse({ message: 'Transaction deleted successfully', id: 102 });
+      }
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return jsonResponse(
+          paginatedPayload([page1Tx], {
+            total: deleted ? 50 : 51,
+            limit: 50,
+            offset: 0,
+            hasMore: !deleted,
+          })
+        );
+      }
+      if (url === '/api/transactions/paginated?limit=50&offset=50') {
+        return jsonResponse(
+          paginatedPayload(deleted ? [] : [page2OnlyTx], {
+            total: deleted ? 50 : 51,
+            limit: 50,
+            offset: 50,
+            hasMore: false,
+          })
+        );
+      }
+      return jsonResponse(paginatedPayload([]));
+    });
+
+    render(<App />);
+    await screen.findByText('Page 1 Item');
+
+    // Move to page 2 where only 1 record exists
+    await act(async () => {
+      latestTransactionListProps.onNextPage();
+    });
+    expect(await screen.findByText('Sole Page 2 Item')).toBeInTheDocument();
+    expect(latestTransactionListProps.offset).toBe(50);
+
+    // Delete the sole record on page 2
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Sole Page 2 Item' }));
+    fireEvent.click(screen.getByRole('button', { name: /Delete Permanently/i }));
+
+    expect(await screen.findByText('Page 1 Item')).toBeInTheDocument();
+    expect(latestTransactionListProps.offset).toBe(0);
+    expect(latestTransactionListProps.total).toBe(50);
+    expect(latestTransactionListProps.hasMore).toBe(false);
+    expect(screen.getByText('Transaction deleted successfully')).toBeInTheDocument();
+  });
+
+  it('recovers cleanly to previous valid page if an out-of-range page unexpectedly returns empty items while total > 0', async () => {
+    let page2Attempt = 0;
+    const page1Tx = {
+      id: 201,
+      title: 'Recovered Page 1 Item',
+      amount: 750,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-14',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url) => {
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([page1Tx], { total: 50, limit: 50, offset: 0, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?limit=50&offset=50') {
+        page2Attempt += 1;
+        return jsonResponse(paginatedPayload([], { total: 50, limit: 50, offset: 50, hasMore: false }));
+      }
+      return jsonResponse(paginatedPayload([]));
+    });
+
+    // Enable next page initially via custom response on mount
+    globalThis.fetch.mockImplementationOnce(() => jsonResponse(MOCK_SUMMARY))
+      .mockImplementationOnce(() => jsonResponse(MOCK_CATEGORIES))
+      .mockImplementationOnce(() =>
+        jsonResponse(paginatedPayload([page1Tx], { total: 51, limit: 50, offset: 0, hasMore: true }))
+      );
+
+    render(<App />);
+    await screen.findByText('Recovered Page 1 Item');
+
+    await act(async () => {
+      latestTransactionListProps.onNextPage();
+    });
+
+    await waitFor(() => {
+      expect(page2Attempt).toBe(1);
+      expect(latestTransactionListProps.offset).toBe(0);
+      expect(latestTransactionListProps.total).toBe(50);
+      expect(screen.getByText('Recovered Page 1 Item')).toBeInTheDocument();
+    });
+  });
+
+  it('synchronizes valid date ranges across summary and paginated transactions without refetching categories, resets offset, and supports combined filters', async () => {
+    const octSummary = {
+      total_income: 85000,
+      total_expenses: 22000,
+      balance: 63000,
+      transaction_count: 2,
+      income_count: 1,
+      expense_count: 1,
+      category_breakdown: [
+        { category: 'Groceries', amount: 22000, percentage: 100.0, count: 1, type: 'expense' },
+      ],
+    };
+    const emptySummary = {
+      total_income: 0,
+      total_expenses: 0,
+      balance: 0,
+      transaction_count: 0,
+      income_count: 0,
+      expense_count: 0,
+      category_breakdown: [],
+    };
+    const octTx = {
+      id: 401,
+      title: 'October Rent',
+      amount: 22000,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-05',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url) => {
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/summary?start_date=2026-10-01') return jsonResponse(octSummary);
+      if (url === '/api/summary?start_date=2026-10-01&end_date=2026-10-31') return jsonResponse(octSummary);
+      if (url === '/api/summary?start_date=2027-01-01&end_date=2027-01-31') return jsonResponse(emptySummary);
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([MOCK_TRANSACTIONS[0]], { total: 51, limit: 50, offset: 0, hasMore: true }));
+      }
+      if (url === '/api/transactions/paginated?limit=50&offset=50') {
+        return jsonResponse(paginatedPayload([MOCK_TRANSACTIONS[1]], { total: 51, limit: 50, offset: 50, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?start_date=2026-10-01&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?start_date=2026-10-01&end_date=2026-10-31&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?type=expense&start_date=2026-10-01&end_date=2026-10-31&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      if (url === '/api/transactions/paginated?start_date=2027-01-01&end_date=2027-01-31&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([], { total: 0, limit: 50, offset: 0, hasMore: false }));
+      }
+      return jsonResponse(paginatedPayload([]));
+    });
+
+    render(<App />);
+    await screen.findByText('Monthly Salary');
+    expect(globalThis.fetch.mock.calls.filter((c) => c[0] === '/api/summary')).toHaveLength(1);
+    expect(globalThis.fetch.mock.calls.filter((c) => c[0] === '/api/categories')).toHaveLength(1);
+
+    // Move to page 2 first, then apply startDate -> resets offset to 0 without wasted offset=50 request
+    await act(async () => {
+      latestTransactionListProps.onNextPage();
+    });
+    expect(await screen.findByText('Supermarket Groceries')).toBeInTheDocument();
+    expect(latestTransactionListProps.offset).toBe(50);
+
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-01');
+    });
+
+    expect(await screen.findByText('October Rent')).toBeInTheDocument();
+    expect(screen.getByText('₹63,000.00')).toBeInTheDocument();
+    expect(latestTransactionListProps.offset).toBe(0);
+    expect(
+      globalThis.fetch.mock.calls.some(
+        (c) => c[0] === '/api/transactions/paginated?start_date=2026-10-01&limit=50&offset=50'
+      )
+    ).toBe(false);
+    // Date filter changes must NOT refetch categories
+    expect(globalThis.fetch.mock.calls.filter((c) => c[0] === '/api/categories')).toHaveLength(1);
+
+    // Apply endDate and then type filter (type filter must NOT refetch summary or categories)
+    await act(async () => {
+      latestFilterBarProps.onEndDateChange('2026-10-31');
+    });
+    await waitFor(() => {
+      expect(
+        globalThis.fetch.mock.calls.some(
+          (c) => c[0] === '/api/summary?start_date=2026-10-01&end_date=2026-10-31'
+        )
+      ).toBe(true);
+    });
+    const summaryCallsBeforeType = globalThis.fetch.mock.calls.filter((c) =>
+      c[0].startsWith('/api/summary')
+    ).length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));
+    await waitFor(() => {
+      expect(
+        globalThis.fetch.mock.calls.some(
+          (c) =>
+            c[0] ===
+            '/api/transactions/paginated?type=expense&start_date=2026-10-01&end_date=2026-10-31&limit=50&offset=0'
+        )
+      ).toBe(true);
+    });
+    expect(
+      globalThis.fetch.mock.calls.filter((c) => c[0].startsWith('/api/summary'))
+    ).toHaveLength(summaryCallsBeforeType);
+    expect(globalThis.fetch.mock.calls.filter((c) => c[0] === '/api/categories')).toHaveLength(1);
+
+    // Reset expenses filter back to All and check empty non-matching date range
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    await act(async () => {
+      latestFilterBarProps.onEndDateChange('2027-01-31');
+    });
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2027-01-01');
+    });
+
+    expect(await screen.findByText('No transactions found')).toBeInTheDocument();
+    expect(screen.getByText('No expense data available')).toBeInTheDocument();
+    expect(screen.getAllByText('₹0.00')).toHaveLength(3);
+  });
+
+  it('rejects invalid dates and inverted ranges without calling API and preserves last valid data until fixed or reset', async () => {
+    const octSummary = {
+      total_income: 50000,
+      total_expenses: 10000,
+      balance: 40000,
+      transaction_count: 1,
+      income_count: 1,
+      expense_count: 0,
+      category_breakdown: [],
+    };
+    const octTx = {
+      id: 410,
+      title: 'Valid Period Tx',
+      amount: 50000,
+      type: 'income',
+      category: 'Salary',
+      date: '2026-10-10',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url) => {
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/summary?start_date=2026-10-01&end_date=2026-10-15') {
+        return jsonResponse(octSummary);
+      }
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return jsonResponse(paginatedPayload(MOCK_TRANSACTIONS));
+      }
+      if (url === '/api/transactions/paginated?start_date=2026-10-01&end_date=2026-10-15&limit=50&offset=0') {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      return jsonResponse(paginatedPayload([]));
+    });
+
+    render(<App />);
+    await screen.findByText('Monthly Salary');
+
+    // Establish valid date window first
+    await act(async () => {
+      latestFilterBarProps.onEndDateChange('2026-10-15');
+    });
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-01');
+    });
+    expect(await screen.findByText('Valid Period Tx')).toBeInTheDocument();
+    expect(screen.getByText('₹40,000.00')).toBeInTheDocument();
+
+    const callsAfterValidRange = globalThis.fetch.mock.calls.length;
+
+    // Invalid calendar date (2026-02-30) sets validation error and makes zero API requests
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-02-30');
+    });
+    expect(latestFilterBarProps.dateRangeError).toBe('Start date must be a valid YYYY-MM-DD date.');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(callsAfterValidRange);
+    expect(screen.getByText('Valid Period Tx')).toBeInTheDocument();
+    expect(screen.getByText('₹40,000.00')).toBeInTheDocument();
+    expect(screen.queryByText('Backend Connection Issue')).not.toBeInTheDocument();
+
+    // Inverted range (2026-10-20 > 2026-10-15) sets ordering error and makes zero API requests
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-20');
+    });
+    expect(latestFilterBarProps.dateRangeError).toBe('Start date cannot be later than end date.');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(callsAfterValidRange);
+    expect(screen.getByText('Valid Period Tx')).toBeInTheDocument();
+
+    // Reset clears dates + validation error and restores unfiltered all-time data
+    await act(async () => {
+      latestFilterBarProps.onResetFilters();
+    });
+    expect(await screen.findByText('Monthly Salary')).toBeInTheDocument();
+    expect(screen.getByText('₹75,280.00')).toBeInTheDocument();
+    expect(latestFilterBarProps.startDate).toBe('');
+    expect(latestFilterBarProps.endDate).toBe('');
+    expect(latestFilterBarProps.dateRangeError).toBeNull();
+  });
+
+  it('aborts superseded summary requests and preserves active date range across refresh, create, and delete', async () => {
+    const slowSummaryDeferred = deferred();
+    const fastSummaryDeferred = deferred();
+    const capturedSummarySignals = [];
+
+    const octTx = {
+      id: 501,
+      title: 'Oct Active Expense',
+      amount: 2000,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-12',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url, options) => {
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/summary?start_date=2026-10-01') {
+        capturedSummarySignals.push(options?.signal);
+        return slowSummaryDeferred.promise;
+      }
+      if (url === '/api/summary?start_date=2026-10-10') {
+        capturedSummarySignals.push(options?.signal);
+        return fastSummaryDeferred.promise;
+      }
+      if (url === '/api/transactions' && options?.method === 'POST') {
+        return jsonResponse({ id: 502, title: 'Created In Range', amount: 500, type: 'expense', category: 'Groceries', date: '2026-10-13' }, 201);
+      }
+      if (url === '/api/transactions/501' && options?.method === 'DELETE') {
+        return jsonResponse({ message: 'Transaction deleted successfully', id: 501 });
+      }
+      if (url.startsWith('/api/transactions/paginated')) {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      return jsonResponse({});
+    });
+
+    render(<App />);
+    await screen.findByText('Oct Active Expense');
+
+    // Trigger slow summary request, then immediately supersede with a newer startDate
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-01');
+    });
+    await act(async () => {
+      latestFilterBarProps.onStartDateChange('2026-10-10');
+    });
+
+    expect(capturedSummarySignals).toHaveLength(2);
+    expect(capturedSummarySignals[0].aborted).toBe(true);
+    expect(capturedSummarySignals[1].aborted).toBe(false);
+
+    await act(async () => {
+      fastSummaryDeferred.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          total_income: 30000,
+          total_expenses: 2000,
+          balance: 28000,
+          transaction_count: 1,
+          income_count: 0,
+          expense_count: 1,
+          category_breakdown: [],
+        }),
+      });
+    });
+    expect(await screen.findByText('₹28,000.00')).toBeInTheDocument();
+
+    // Late stale summary response must not overwrite ₹28,000.00
+    await act(async () => {
+      slowSummaryDeferred.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          total_income: 99999,
+          total_expenses: 0,
+          balance: 99999,
+          transaction_count: 1,
+          income_count: 1,
+          expense_count: 0,
+          category_breakdown: [],
+        }),
+      });
+    });
+    expect(screen.getByText('₹28,000.00')).toBeInTheDocument();
+    expect(screen.queryByText('₹99,999.00')).not.toBeInTheDocument();
+
+    // Refresh preserves start_date=2026-10-10 on both summary and paginated transactions
+    globalThis.fetch.mockImplementation((url, options) => {
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url.startsWith('/api/summary')) {
+        return jsonResponse({
+          total_income: 30000,
+          total_expenses: 2000,
+          balance: 28000,
+          transaction_count: 1,
+          income_count: 0,
+          expense_count: 1,
+          category_breakdown: [],
+        });
+      }
+      if (url === '/api/transactions' && options?.method === 'POST') {
+        return jsonResponse({ id: 502, title: 'Created In Range', amount: 500, type: 'expense', category: 'Groceries', date: '2026-10-13' }, 201);
+      }
+      if (url === '/api/transactions/501' && options?.method === 'DELETE') {
+        return jsonResponse({ message: 'Transaction deleted successfully', id: 501 });
+      }
+      if (url.startsWith('/api/transactions/paginated')) {
+        return jsonResponse(paginatedPayload([octTx], { total: 1, limit: 50, offset: 0, hasMore: false }));
+      }
+      return jsonResponse({});
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Refresh data'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(globalThis.fetch.mock.calls.some((c) => c[0] === '/api/summary?start_date=2026-10-10')).toBe(true);
+    expect(
+      globalThis.fetch.mock.calls.some(
+        (c) => c[0] === '/api/transactions/paginated?start_date=2026-10-10&limit=50&offset=0'
+      )
+    ).toBe(true);
+
+    // Create transaction preserves start_date=2026-10-10 during post-save refresh
+    const callsBeforeCreate = globalThis.fetch.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Add Transaction' }));
+    fireEvent.change(screen.getByLabelText(/Title/i), { target: { value: 'Created In Range' } });
+    fireEvent.change(screen.getByLabelText(/Amount/i), { target: { value: '500' } });
+    fireEvent.change(screen.getByLabelText(/Date/i), { target: { value: '2026-10-13' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Transaction/i }));
+
+    await waitFor(() => {
+      const postCreateUrls = globalThis.fetch.mock.calls.slice(callsBeforeCreate).map((c) => c[0]);
+      expect(postCreateUrls).toContain('/api/summary?start_date=2026-10-10');
+      expect(postCreateUrls).toContain('/api/transactions/paginated?start_date=2026-10-10&limit=50&offset=0');
+    });
+
+    // Delete transaction preserves start_date=2026-10-10 during post-delete refresh
+    const callsBeforeDelete = globalThis.fetch.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Oct Active Expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Delete Permanently/i }));
+
+    await waitFor(() => {
+      const postDeleteUrls = globalThis.fetch.mock.calls.slice(callsBeforeDelete).map((c) => c[0]);
+      expect(postDeleteUrls).toContain('/api/summary?start_date=2026-10-10');
+      expect(postDeleteUrls).toContain('/api/transactions/paginated?start_date=2026-10-10&limit=50&offset=0');
+    });
+  });
+
+  it('supports clicking rendered Previous/Next pagination controls with loading guards and filtered counts', async () => {
+    const page2Deferred = deferred();
+    const page1Tx = {
+      id: 301,
+      title: 'UI Page 1 Tx',
+      amount: 1000,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-15',
+      description: null,
+    };
+    const page2Tx = {
+      id: 302,
+      title: 'UI Page 2 Tx',
+      amount: 400,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-10-01',
+      description: null,
+    };
+
+    globalThis.fetch = vi.fn((url) => {
+      if (url === '/api/summary') return jsonResponse(MOCK_SUMMARY);
+      if (url === '/api/categories') return jsonResponse(MOCK_CATEGORIES);
+      if (url === '/api/transactions/paginated?limit=50&offset=0') {
+        return jsonResponse(
+          paginatedPayload([page1Tx], { total: 51, limit: 50, offset: 0, hasMore: true })
+        );
+      }
+      if (url === '/api/transactions/paginated?limit=50&offset=50') {
+        return page2Deferred.promise;
+      }
+      if (url === '/api/transactions/paginated?type=expense&limit=50&offset=0') {
+        return jsonResponse(
+          paginatedPayload([page2Tx], { total: 1, limit: 50, offset: 0, hasMore: false })
+        );
+      }
+      return jsonResponse(paginatedPayload([]));
+    });
+
+    render(<App />);
+    expect(await screen.findByText('UI Page 1 Tx')).toBeInTheDocument();
+    expect(screen.getByText('Showing 1–1 of 51')).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
+
+    const prevButton = screen.getByRole('button', { name: 'Previous page' });
+    const nextButton = screen.getByRole('button', { name: 'Next page' });
+    expect(prevButton).toBeDisabled();
+    expect(nextButton).toBeEnabled();
+
+    // Clicking Next puts buttons into loading-disabled state until fetch settles
+    // and keeps visible range accurate to currently rendered page 1 rows
+    fireEvent.click(nextButton);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+      expect(screen.getByText('Loading page...')).toBeInTheDocument();
+      expect(screen.getByText('Showing 1–1 of 51')).toBeInTheDocument();
+      expect(screen.queryByText('Showing 51–51 of 51')).not.toBeInTheDocument();
+      expect(document.querySelector('.table-card')).toHaveAttribute('aria-busy', 'true');
+    });
+
+    // Clicking again while request is in flight does not issue duplicate page requests
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(
+      globalThis.fetch.mock.calls.filter(
+        (c) => c[0] === '/api/transactions/paginated?limit=50&offset=50'
+      )
+    ).toHaveLength(1);
+
+    await act(async () => {
+      page2Deferred.resolve({
+        ok: true,
+        status: 200,
+        json: async () =>
+          paginatedPayload([page2Tx], { total: 51, limit: 50, offset: 50, hasMore: false }),
+      });
+    });
+
+    expect(await screen.findByText('UI Page 2 Tx')).toBeInTheDocument();
+    expect(screen.getByText('Showing 51–51 of 51')).toBeInTheDocument();
+    expect(screen.getByText('Page 2 of 2')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+
+    // Filtering updates range and page indicator cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));
+    expect(await screen.findByText('Showing 1–1 of 1')).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
   });
 });

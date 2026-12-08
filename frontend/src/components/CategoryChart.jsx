@@ -41,13 +41,18 @@ export default function CategoryChart({
   const [chartType, setChartType] = useState('pie'); // 'pie' or 'bar'
 
   const hasData = categoryBreakdown && categoryBreakdown.length > 0 && totalExpenses > 0;
+  const periodLabel = getPeriodLabel(startDate, endDate);
 
   return (
     <div className="chart-card">
       <div className="chart-card-header">
         <div>
           <h3 className="chart-title">Spending by Category</h3>
-          <p className="chart-subtitle">Breakdown of total expense distribution</p>
+          <p className="chart-subtitle">
+            {periodLabel
+              ? `Expense distribution (${periodLabel})`
+              : 'Breakdown of total expense distribution'}
+          </p>
         </div>
 
         <div className="chart-header-actions">

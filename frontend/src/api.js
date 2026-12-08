@@ -56,9 +56,40 @@ export async function fetchTransactions({
   if (startDate) params.append('start_date', startDate);
   if (endDate) params.append('end_date', endDate);
 
-  const url = `${API_BASE_URL}/transactions${params.toString() ? `?${params.toString()}` : ''}`;
-  const response = signal ? await fetch(url, { signal }) : await fetch(url);
-  return handleResponse(response);
+export async function fetchTransactions({
+  search = '',
+  type = '',
+  category = '',
+  startDate = '',
+  endDate = '',
+  signal,
+} = {}) {
+  const params = buildTransactionFilterParams({ search, type, category, startDate, endDate });
+  const queryString = params.toString();
+  const url = `${API_BASE_URL}/transactions${queryString ? `?${queryString}` : ''}`;
+  return fetchWithOptionalSignal(url, signal);
+}
+
+export async function fetchPaginatedTransactions({
+  search = '',
+  type = '',
+  category = '',
+  startDate = '',
+  endDate = '',
+  limit,
+  offset,
+  signal,
+} = {}) {
+  const params = buildTransactionFilterParams({ search, type, category, startDate, endDate });
+  if (limit !== undefined && limit !== null && limit !== '') {
+    params.append('limit', String(limit));
+  }
+  if (offset !== undefined && offset !== null && offset !== '') {
+    params.append('offset', String(offset));
+  }
+  const queryString = params.toString();
+  const url = `${API_BASE_URL}/transactions/paginated${queryString ? `?${queryString}` : ''}`;
+  return fetchWithOptionalSignal(url, signal);
 }
 
 export async function fetchTransactionsPaginated({
@@ -115,9 +146,7 @@ export async function deleteTransaction(id) {
 }
 
 export async function fetchCategories({ signal } = {}) {
-  const url = `${API_BASE_URL}/categories`;
-  const response = signal ? await fetch(url, { signal }) : await fetch(url);
-  return handleResponse(response);
+  return fetchWithOptionalSignal(`${API_BASE_URL}/categories`, signal);
 }
 
 export async function fetchBudgets({ monthYear, signal } = {}) {

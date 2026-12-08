@@ -40,7 +40,7 @@ export default function TransactionList({
           <p className="empty-desc">
             No records matched your search or filters. Try adjusting your criteria or create a new transaction.
           </p>
-          <button className="btn-primary" onClick={onOpenAddModal}>
+          <button type="button" className="btn-primary" onClick={onOpenAddModal}>
             Add Transaction
           </button>
         </div>
@@ -48,8 +48,30 @@ export default function TransactionList({
     );
   }
 
+  const safeLimit = limit > 0 ? limit : 50;
+  const totalRecords = typeof total === 'number' ? total : transactions.length;
+  const displayedOffset = typeof loadedOffset === 'number' ? loadedOffset : offset;
+  const rangeStart = displayedOffset + 1;
+  const rangeEnd = displayedOffset + transactions.length;
+  const currentPage = Math.floor(displayedOffset / safeLimit) + 1;
+  const totalPages = Math.max(1, Math.ceil(totalRecords / safeLimit));
+  const isPrevDisabled = offset <= 0 || isFetching;
+  const isNextDisabled = !hasMore || isFetching;
+
+  const handlePrevClick = () => {
+    if (!isPrevDisabled && onPrevPage) {
+      onPrevPage();
+    }
+  };
+
+  const handleNextClick = () => {
+    if (!isNextDisabled && onNextPage) {
+      onNextPage();
+    }
+  };
+
   return (
-    <div className="table-card">
+    <div className={`table-card ${isFetching ? 'table-card-fetching' : ''}`} aria-busy={isFetching}>
       <div className="table-header-meta">
         <div>
           <h3 className="section-title">Transactions Ledger</h3>
@@ -141,6 +163,7 @@ export default function TransactionList({
                   <td className="tx-col-actions text-center">
                     <div className="action-buttons-group">
                       <button
+                        type="button"
                         className="btn-action btn-action-edit"
                         onClick={() => onEdit(tx)}
                         title="Edit transaction"
@@ -149,6 +172,7 @@ export default function TransactionList({
                         <Edit2 size={15} />
                       </button>
                       <button
+                        type="button"
                         className="btn-action btn-action-delete"
                         onClick={() => onDelete(tx)}
                         title="Delete transaction"

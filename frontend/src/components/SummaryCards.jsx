@@ -1,13 +1,29 @@
 import { TrendingUp, TrendingDown, Scale, PiggyBank, ArrowUpRight, ArrowDownRight } from 'lucide-react';
-import { formatCurrency } from '../utils/formatters';
+import { formatCurrency, formatDate } from '../utils/formatters';
 
-export default function SummaryCards({ summary, loading }) {
+function getPeriodLabel(startDate, endDate) {
+  if (startDate && endDate) {
+    return startDate === endDate
+      ? formatDate(startDate)
+      : `${formatDate(startDate)} – ${formatDate(endDate)}`;
+  }
+  if (startDate) {
+    return `From ${formatDate(startDate)}`;
+  }
+  if (endDate) {
+    return `Up to ${formatDate(endDate)}`;
+  }
+  return null;
+}
+
+export default function SummaryCards({ summary, loading, startDate = '', endDate = '' }) {
   const totalIncome = summary?.total_income || 0;
   const totalExpenses = summary?.total_expenses || 0;
   const balance = summary?.balance || 0;
   const incomeCount = summary?.income_count || 0;
   const expenseCount = summary?.expense_count || 0;
   const txCount = summary?.transaction_count || 0;
+  const periodLabel = getPeriodLabel(startDate, endDate);
 
   const savingsRate = totalIncome > 0
     ? Math.max(-100, Math.min(100, Math.round(((totalIncome - totalExpenses) / totalIncome) * 100)))
@@ -57,7 +73,9 @@ export default function SummaryCards({ summary, loading }) {
               <ArrowUpRight size={14} />
               <span>{incomeCount} credits</span>
             </div>
-            <span className="card-meta">All-time inflow</span>
+            <span className="card-meta">
+              {periodLabel ? `Inflow (${periodLabel})` : 'All-time inflow'}
+            </span>
           </div>
         </div>
 
@@ -79,7 +97,9 @@ export default function SummaryCards({ summary, loading }) {
               <ArrowDownRight size={14} />
               <span>{expenseCount} debits</span>
             </div>
-            <span className="card-meta">All-time outflow</span>
+            <span className="card-meta">
+              {periodLabel ? `Outflow (${periodLabel})` : 'All-time outflow'}
+            </span>
           </div>
         </div>
 
