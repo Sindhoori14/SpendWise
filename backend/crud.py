@@ -595,3 +595,68 @@ def get_monthly_trends(db: Session, months: int = 6) -> List[Dict[str, Any]]:
             "net_savings": round(total_income - total_expenses, 2),
         })
     return result
+
+
+def import_transactions_csv(db: Session, csv_text: str) -> Dict[str, Any]:
+    """Parse CSV text, validate each row via TransactionCreate, and bulk-insert valid rows."""
+    import csv
+    import io
+    from pydantic import ValidationError
+
+    cleaned_text = csv_text.strip()
+    if not cleaned_text:
+        raise ValueError("Uploaded CSV file is empty")
+
+    reader = csv.DictReader(io.StringIO(cleaned_text))
+    if not reader.fieldnames:
+        raise ValueError("CSV file is missing a header row")
+
+    normalized_fields = {f.strip().lower() for f in reader.fieldnames if f is not None}
+    required_fields = {"title", "amount", "type", "category", "date"}
+    missing = sorted(required_fields - normalized_fields)
+    if missing:
+        raise ValueError(f"CSV missing required columns: {', '.join(missing)}")
+
+    valid_models: List[Transaction] = []
+    errors: List[Dict[str, Any]] = []
+
+    for row_num, raw_row in enumerate(reader, start=2):
+        row = {
+            (k.strip().lower() if k is not None else ""): (v.strip() if isinstance(v, str) else v)
+            for k, v in raw_row.items()
+        }
+        try:
+            raw_amount = row.get("amount", "")
+            if raw_amount == "" or raw_amount is None:
+                raise ValueError("Amount is required")
+            amount_val = float(raw_amount)
+            tx_in = TransactionCreate(
+                title=row.get("title", ""),
+                amount=amount_val,
+                type=row.get("type", "").lower(),
+                category=row.get("category", ""),
+                date=row.get("date", ""),
+                description=row.get("description") or None,
+            )
+            data = tx_in.model_dump()
+            data["category"] = _canonicalize_budget_category(data["category"])
+            valid_models.append(Transaction(**data))
+        except (ValidationError, ValueError, TypeError) as exc:
+            if isinstance(exc, ValidationError):
+                msg = "; ".join(
+                    f"{err['loc'][-1] if err.get('loc') else 'row'}: {err['msg']}"
+                    for err in exc.errors()
+                )
+            else:
+                msg = str(exc)
+            errors.append({"row": row_num, "error": msg})
+
+    if valid_models:
+        db.add_all(valid_models)
+        _commit_with_rollback(db)
+
+    return {
+        "imported_count": len(valid_models),
+        "skipped_count": len(errors),
+        "errors": errors,
+    }

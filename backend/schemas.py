@@ -335,3 +335,14 @@ class MonthlyTrendItem(BaseModel):
     total_income: float
     total_expenses: float
     net_savings: float
+
+
+class ImportErrorItem(BaseModel):
+    row: int
+    error: str
+
+
+class ImportResponse(BaseModel):
+    imported_count: int
+    skipped_count: int
+    errors: List[ImportErrorItem]

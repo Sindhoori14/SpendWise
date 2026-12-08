@@ -188,6 +188,7 @@ cd d:\SpendWise
 | `GET` | `/api/trends` | Monthly income, expenses, and net savings trends (`months`) |
 | `GET` | `/api/transactions` | List transactions with `search`, `type`, and `category` filters |
 | `GET` | `/api/transactions/export` | Download transactions as `csv` or `json` |
+| `POST` | `/api/transactions/import` | Import transactions from a CSV upload with row validation |
 | `POST` | `/api/transactions` | Create a new transaction |
 | `GET` | `/api/transactions/{id}` | Retrieve a transaction by ID |
 | `PUT` | `/api/transactions/{id}` | Update an existing transaction |

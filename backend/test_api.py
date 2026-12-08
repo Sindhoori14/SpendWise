@@ -1863,6 +1863,46 @@ def test_export_endpoint():
         print("[PASS] Verified GET /api/transactions/export CSV and JSON downloads")
 
 
+def test_import_endpoint():
+    with isolated_test_client() as (client, _):
+        csv_content = (
+            "title,amount,type,category,date,description\n"
+            "Imported Salary,75000,income,Salary,2027-07-01,Monthly pay\n"
+            "Bad Negative,-100,expense,Groceries,2027-07-02,Invalid\n"
+            "Bad Date,500,expense,Groceries,2027-02-30,Invalid date\n"
+            "Imported Coffee,250.5,expense,food & dining,2027-07-03,\n"
+        )
+        res = client.post(
+            "/api/transactions/import",
+            files={"file": ("import.csv", csv_content.encode("utf-8"), "text/csv")},
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["imported_count"] == 2
+        assert body["skipped_count"] == 2
+        assert [e["row"] for e in body["errors"]] == [3, 4]
+
+        # Verify imported rows exist in DB
+        txs = client.get("/api/transactions", params={"start_date": "2027-07-01", "end_date": "2027-07-31"}).json()
+        assert len(txs) == 2
+
+        # Missing required headers -> 422
+        res_bad_hdr = client.post(
+            "/api/transactions/import",
+            files={"file": ("bad.csv", b"name,cost\nFoo,10\n", "text/csv")},
+        )
+        _assert_valid_422_json(res_bad_hdr, "missing CSV headers")
+
+        # Empty CSV -> 422
+        res_empty = client.post(
+            "/api/transactions/import",
+            files={"file": ("empty.csv", b"", "text/csv")},
+        )
+        _assert_valid_422_json(res_empty, "empty CSV")
+
+        print("[PASS] Verified POST /api/transactions/import row validation and counts")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1888,4 +1928,5 @@ if __name__ == "__main__":
     test_trends_endpoint()
     test_exporter_service()
     test_export_endpoint()
+    test_import_endpoint()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")

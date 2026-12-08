@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 
-from fastapi import FastAPI, Depends, HTTPException, Request, status, Query
+from fastapi import FastAPI, Depends, HTTPException, Request, status, Query, UploadFile, File
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -52,6 +52,7 @@ try:
         BudgetUpdate,
         BudgetResponse,
         MonthlyTrendItem,
+        ImportResponse,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
@@ -69,6 +70,7 @@ except ImportError:
         BudgetUpdate,
         BudgetResponse,
         MonthlyTrendItem,
+        ImportResponse,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
@@ -286,6 +288,24 @@ def export_transactions(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="spendwise_transactions.csv"'},
     )
+
+
+@app.post("/api/transactions/import", response_model=ImportResponse, tags=["Transactions"])
+async def import_transactions(
+    file: UploadFile = File(..., description="CSV file containing transactions"),
+    db: Session = Depends(get_db),
+):
+    """Import transactions from an uploaded CSV file, validating every row with Pydantic."""
+    raw_bytes = await file.read()
+    try:
+        csv_text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(
+            status_code=422,
+            detail="Uploaded file must be UTF-8 encoded CSV.",
+        )
+    with handle_db_errors("importing"):
+        return crud.import_transactions_csv(db=db, csv_text=csv_text)
 
 
 @app.post("/api/transactions", response_model=TransactionResponse, status_code=status.HTTP_201_CREATED, tags=["Transactions"])
