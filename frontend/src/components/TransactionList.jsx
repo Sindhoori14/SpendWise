@@ -1,9 +1,26 @@
-import { Edit2, Trash2, ArrowUpRight, ArrowDownRight, FileText, Inbox } from 'lucide-react';
+import {
+  Edit2,
+  Trash2,
+  ArrowUpRight,
+  ArrowDownRight,
+  FileText,
+  Inbox,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 import { formatCurrency, formatDate, getCategoryColor } from '../utils/formatters';
 
 export default function TransactionList({
-  transactions,
-  loading,
+  transactions = [],
+  loading = false,
+  isFetching = false,
+  total,
+  limit = 50,
+  offset = 0,
+  loadedOffset,
+  hasMore = false,
+  onPrevPage,
+  onNextPage,
   onEdit,
   onDelete,
   onOpenAddModal,
@@ -29,7 +46,7 @@ export default function TransactionList({
           <p className="empty-desc">
             No records matched your search or filters. Try adjusting your criteria or create a new transaction.
           </p>
-          <button className="btn-primary" onClick={onOpenAddModal}>
+          <button type="button" className="btn-primary" onClick={onOpenAddModal}>
             Add Transaction
           </button>
         </div>
@@ -37,13 +54,35 @@ export default function TransactionList({
     );
   }
 
+  const safeLimit = limit > 0 ? limit : 50;
+  const totalRecords = typeof total === 'number' ? total : transactions.length;
+  const displayedOffset = typeof loadedOffset === 'number' ? loadedOffset : offset;
+  const rangeStart = displayedOffset + 1;
+  const rangeEnd = displayedOffset + transactions.length;
+  const currentPage = Math.floor(displayedOffset / safeLimit) + 1;
+  const totalPages = Math.max(1, Math.ceil(totalRecords / safeLimit));
+  const isPrevDisabled = offset <= 0 || isFetching;
+  const isNextDisabled = !hasMore || isFetching;
+
+  const handlePrevClick = () => {
+    if (!isPrevDisabled && onPrevPage) {
+      onPrevPage();
+    }
+  };
+
+  const handleNextClick = () => {
+    if (!isNextDisabled && onNextPage) {
+      onNextPage();
+    }
+  };
+
   return (
-    <div className="table-card">
+    <div className={`table-card ${isFetching ? 'table-card-fetching' : ''}`} aria-busy={isFetching}>
       <div className="table-header-meta">
         <div>
           <h3 className="section-title">Transactions Ledger</h3>
           <p className="section-subtitle">
-            Showing {transactions.length} record{transactions.length === 1 ? '' : 's'}
+            Showing {rangeStart}–{rangeEnd} of {totalRecords}
           </p>
         </div>
       </div>
@@ -118,6 +157,7 @@ export default function TransactionList({
                   <td className="tx-col-actions text-center">
                     <div className="action-buttons-group">
                       <button
+                        type="button"
                         className="btn-action btn-action-edit"
                         onClick={() => onEdit(tx)}
                         title="Edit transaction"
@@ -126,6 +166,7 @@ export default function TransactionList({
                         <Edit2 size={15} />
                       </button>
                       <button
+                        type="button"
                         className="btn-action btn-action-delete"
                         onClick={() => onDelete(tx)}
                         title="Delete transaction"
@@ -141,6 +182,34 @@ export default function TransactionList({
           </tbody>
         </table>
       </div>
+
+      <nav className="pagination-footer" aria-label="Transactions pagination">
+        <span className="pagination-status" aria-live="polite">
+          {isFetching ? 'Loading page...' : `Page ${currentPage} of ${totalPages}`}
+        </span>
+        <div className="pagination-controls">
+          <button
+            type="button"
+            className="btn-secondary btn-sm pagination-btn"
+            onClick={handlePrevClick}
+            disabled={isPrevDisabled}
+            aria-label="Previous page"
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+            <span>Previous</span>
+          </button>
+          <button
+            type="button"
+            className="btn-secondary btn-sm pagination-btn"
+            onClick={handleNextClick}
+            disabled={isNextDisabled}
+            aria-label="Next page"
+          >
+            <span>Next</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }
