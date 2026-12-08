@@ -716,6 +716,7 @@ export default function App() {
                   totalExpenses={summary?.total_expenses || 0}
                   budgets={budgets}
                   budgetMonthYear={budgetMonthYear}
+                  onBudgetMonthChange={(month) => setBudgetMonthYear(month)}
                   onOpenBudgetModal={() => setIsBudgetModalOpen(true)}
                   startDate={appliedStartDate}
                   endDate={appliedEndDate}

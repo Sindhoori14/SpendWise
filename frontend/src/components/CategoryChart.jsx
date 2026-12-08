@@ -36,6 +36,7 @@ export default function CategoryChart({
   totalExpenses,
   budgets = [],
   budgetMonthYear = '',
+  onBudgetMonthChange,
   onOpenBudgetModal,
   startDate = '',
   endDate = '',
@@ -197,9 +198,18 @@ export default function CategoryChart({
         {budgets && budgets.length > 0 && (
           <div className="budget-progress-section">
             <div className="budget-progress-header">
-              <span className="budget-section-title">
-                Monthly Budgets {budgetMonthYear ? `(${budgetMonthYear})` : ''}
-              </span>
+              <div className="budget-header-left">
+                <span className="budget-section-title">Monthly Budgets</span>
+                {onBudgetMonthChange && (
+                  <input
+                    type="month"
+                    className="budget-inline-month-input"
+                    value={budgetMonthYear}
+                    onChange={(e) => e.target.value && onBudgetMonthChange(e.target.value)}
+                    aria-label="Select budget month"
+                  />
+                )}
+              </div>
               {onOpenBudgetModal && (
                 <button className="budget-manage-link" onClick={onOpenBudgetModal}>
                   Edit caps
