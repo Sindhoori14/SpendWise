@@ -17,14 +17,28 @@ from sqlalchemy.orm import Session, sessionmaker
 try:
     from backend import crud, main as main_module
     from backend.database import Base, get_db as orig_get_db
-    from backend.models import Transaction
-    from backend.schemas import MAX_TRANSACTION_AMOUNT, TransactionCreate, TransactionUpdate
+    from backend.models import Transaction, Budget
+    from backend.schemas import (
+        MAX_TRANSACTION_AMOUNT,
+        TransactionCreate,
+        TransactionUpdate,
+        BudgetCreate,
+        BudgetUpdate,
+        BudgetResponse,
+    )
 except ImportError:
     import crud
     import main as main_module
     from database import Base, get_db as orig_get_db
-    from models import Transaction
-    from schemas import MAX_TRANSACTION_AMOUNT, TransactionCreate, TransactionUpdate
+    from models import Transaction, Budget
+    from schemas import (
+        MAX_TRANSACTION_AMOUNT,
+        TransactionCreate,
+        TransactionUpdate,
+        BudgetCreate,
+        BudgetUpdate,
+        BudgetResponse,
+    )
 
 
 def _assert_valid_422_json(res, label):
@@ -1469,6 +1483,108 @@ def test_sql_level_category_deduplication_and_efficiency():
         print("[PASS] Verified SQL-level get_categories() deduplication and first-seen casing")
 
 
+def test_budget_model_and_schemas():
+    from pydantic import ValidationError
+
+    # 1. Schema validation & ROUND_HALF_UP rounding
+    valid_create = BudgetCreate(
+        category="  Groceries  ",
+        monthly_limit=5000.125,
+        month_year="2026-10",
+    )
+    assert valid_create.category == "Groceries"
+    assert valid_create.monthly_limit == 5000.13
+    assert valid_create.month_year == "2026-10"
+
+    for bad_payload in (
+        {"category": "   ", "monthly_limit": 1000, "month_year": "2026-10"},
+        {"category": "Groceries", "monthly_limit": 0, "month_year": "2026-10"},
+        {"category": "Groceries", "monthly_limit": -50, "month_year": "2026-10"},
+        {"category": "Groceries", "monthly_limit": True, "month_year": "2026-10"},
+        {"category": "Groceries", "monthly_limit": 1000, "month_year": "2026-13"},
+        {"category": "Groceries", "monthly_limit": 1000, "month_year": "2026-00"},
+        {"category": "Groceries", "monthly_limit": 1000, "month_year": "2026/10"},
+        {"category": "Groceries", "monthly_limit": 1000, "month_year": "2026-10-01"},
+    ):
+        raised = False
+        try:
+            BudgetCreate(**bad_payload)
+        except ValidationError:
+            raised = True
+        assert raised, f"BudgetCreate should reject {bad_payload}"
+
+    # 2. Partial update & explicit null rejection
+    partial = BudgetUpdate(monthly_limit=7500.555)
+    assert partial.monthly_limit == 7500.56
+    assert partial.category is None
+    assert partial.month_year is None
+
+    for bad_update in (
+        {"category": None},
+        {"monthly_limit": None},
+        {"month_year": None},
+        {"category": "  "},
+        {"month_year": "2026-99"},
+    ):
+        raised = False
+        try:
+            BudgetUpdate(**bad_update)
+        except ValidationError:
+            raised = True
+        assert raised, f"BudgetUpdate should reject {bad_update}"
+
+    # 3. ORM model persistence, BudgetResponse serialization, and DB constraints
+    with isolated_test_client() as (_, TestingSessionLocal):
+        with TestingSessionLocal() as db:
+            budget = Budget(
+                category="Groceries",
+                monthly_limit=6000.0,
+                month_year="2026-10",
+            )
+            db.add(budget)
+            db.commit()
+            db.refresh(budget)
+
+            resp = BudgetResponse.model_validate(budget)
+            assert resp.id == budget.id
+            assert resp.category == "Groceries"
+            assert resp.monthly_limit == 6000.0
+            assert resp.month_year == "2026-10"
+            assert resp.created_at is not None
+
+            # Duplicate (category, month_year) violates UniqueConstraint
+            dup = Budget(
+                category="Groceries",
+                monthly_limit=8000.0,
+                month_year="2026-10",
+            )
+            db.add(dup)
+            dup_failed = False
+            try:
+                db.commit()
+            except IntegrityError:
+                dup_failed = True
+                db.rollback()
+            assert dup_failed, "Duplicate (category, month_year) should violate UniqueConstraint"
+
+            # Non-positive monthly_limit violates CheckConstraint
+            bad_limit = Budget(
+                category="Utilities",
+                monthly_limit=0.0,
+                month_year="2026-10",
+            )
+            db.add(bad_limit)
+            limit_failed = False
+            try:
+                db.commit()
+            except IntegrityError:
+                limit_failed = True
+                db.rollback()
+            assert limit_failed, "Non-positive monthly_limit should violate CheckConstraint"
+
+        print("[PASS] Verified Budget SQLAlchemy model, constraints, and Pydantic schemas")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1488,4 +1604,5 @@ if __name__ == "__main__":
     test_pagination_offset_without_limit_and_validation()
     test_paginated_transactions_traversal_ordering_and_sql_efficiency()
     test_sql_level_category_deduplication_and_efficiency()
+    test_budget_model_and_schemas()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")

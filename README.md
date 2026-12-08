@@ -50,7 +50,7 @@ SpendWise/
 │   ├── requirements-dev.txt # Python testing & development dependencies
 │   ├── __init__.py          # Python package marker
 │   ├── database.py          # SQLAlchemy SQLite connection and session management
-│   ├── models.py            # Transaction SQLAlchemy database model
+│   ├── models.py            # Transaction & Budget SQLAlchemy database models
 │   ├── schemas.py           # Pydantic validation schemas
 │   ├── crud.py              # Querying, filtering, and aggregation logic
 │   ├── main.py              # FastAPI application, CORS, and API endpoints
