@@ -185,7 +185,7 @@ describe('api client', () => {
       { signal: controller.signal }
     );
 
-    await api.fetchPaginatedTransactions({
+    await api.fetchTransactionsPaginated({
       search: 'rent',
       limit: 25,
       offset: 50,
@@ -210,32 +210,32 @@ describe('api client', () => {
     await api.fetchSummary();
     expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/summary');
 
-    // Start-only
+    // Start-only with surrounding whitespace
     await api.fetchSummary({ startDate: ' 2026-10-01 ', signal: controller.signal });
     expect(globalThis.fetch).toHaveBeenLastCalledWith(
       '/api/summary?start_date=2026-10-01',
       { signal: controller.signal }
     );
 
-    // End-only
-    await api.fetchTransactions({ endDate: '2026-10-31' });
+    // End-only with surrounding whitespace
+    await api.fetchTransactions({ endDate: ' 2026-10-31 ' });
     expect(globalThis.fetch).toHaveBeenLastCalledWith(
       '/api/transactions?end_date=2026-10-31'
     );
 
-    // Combined dates + filters + explicit offset=0 + signal
-    await api.fetchPaginatedTransactions({
+    // Combined trimmed dates + filters + explicit offset=0 + signal
+    await api.fetchTransactionsPaginated({
       search: 'rent',
       type: 'expense',
       category: 'Housing & Rent',
-      startDate: '2026-10-01',
-      endDate: '2026-10-31',
-      limit: 50,
+      startDate: ' 2026-10-01 ',
+      endDate: ' 2026-10-31 ',
+      limit: 15,
       offset: 0,
       signal: controller.signal,
     });
     expect(globalThis.fetch).toHaveBeenLastCalledWith(
-      '/api/transactions/paginated?search=rent&type=expense&category=Housing+%26+Rent&start_date=2026-10-01&end_date=2026-10-31&limit=50&offset=0',
+      '/api/transactions/paginated?search=rent&type=expense&category=Housing+%26+Rent&start_date=2026-10-01&end_date=2026-10-31&limit=15&offset=0',
       { signal: controller.signal }
     );
 
@@ -243,14 +243,17 @@ describe('api client', () => {
     await api.fetchSummary({ startDate: '   ', endDate: null });
     expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/summary');
 
-    await api.fetchPaginatedTransactions({
-      startDate: '',
+    await api.fetchTransactions({ startDate: '   ', endDate: undefined });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions');
+
+    await api.fetchTransactionsPaginated({
+      startDate: '   ',
       endDate: undefined,
-      limit: 50,
+      limit: 15,
       offset: 0,
     });
     expect(globalThis.fetch).toHaveBeenLastCalledWith(
-      '/api/transactions/paginated?limit=50&offset=0'
+      '/api/transactions/paginated?limit=15&offset=0'
     );
   });
 
@@ -259,8 +262,8 @@ describe('api client', () => {
     const paginatedPayload = {
       items: [{ id: 1, title: 'Coffee', amount: 150, type: 'expense', category: 'Food & Dining', date: '2026-10-15' }],
       total: 125,
-      limit: 50,
-      offset: 50,
+      limit: 15,
+      offset: 15,
       has_more: true,
     };
 
@@ -268,45 +271,45 @@ describe('api client', () => {
       ok: true,
       json: async () => paginatedPayload,
     });
-    const fullResult = await api.fetchPaginatedTransactions({
+    const fullResult = await api.fetchTransactionsPaginated({
       search: '  coffee & tea ',
       type: 'expense',
       category: 'Food & Dining',
-      limit: 50,
-      offset: 50,
+      limit: 15,
+      offset: 15,
     });
     expect(fullResult).toEqual(paginatedPayload);
     expect(globalThis.fetch).toHaveBeenLastCalledWith(
-      '/api/transactions/paginated?search=coffee+%26+tea&type=expense&category=Food+%26+Dining&limit=50&offset=50'
+      '/api/transactions/paginated?search=coffee+%26+tea&type=expense&category=Food+%26+Dining&limit=15&offset=15'
     );
 
-    // Optional defaults omit empty/all/null/undefined values
+    // Optional defaults preserve current API defaults (limit=15, offset=0) and omit empty/all filters
     globalThis.fetch.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({ items: [], total: 0, limit: 50, offset: 0, has_more: false }),
+      json: async () => ({ items: [], total: 0, limit: 15, offset: 0, has_more: false }),
     });
-    await api.fetchPaginatedTransactions();
-    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions/paginated');
+    await api.fetchTransactionsPaginated();
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions/paginated?limit=15&offset=0');
 
     globalThis.fetch.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({ items: [], total: 0, limit: 50, offset: 0, has_more: false }),
+      json: async () => ({ items: [], total: 0, limit: 15, offset: 0, has_more: false }),
     });
-    await api.fetchPaginatedTransactions({
+    await api.fetchTransactionsPaginated({
       search: '   ',
       type: 'all',
       category: 'all',
-      limit: null,
-      offset: undefined,
+      startDate: '  ',
+      endDate: null,
     });
-    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions/paginated');
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions/paginated?limit=15&offset=0');
 
-    // Explicitly passing offset=0 preserves offset=0 in query string
+    // Explicitly passing custom limit with offset=0 preserves both in query string
     globalThis.fetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({ items: [], total: 0, limit: 20, offset: 0, has_more: false }),
     });
-    await api.fetchPaginatedTransactions({ limit: 20, offset: 0 });
+    await api.fetchTransactionsPaginated({ limit: 20, offset: 0 });
     expect(globalThis.fetch).toHaveBeenLastCalledWith(
       '/api/transactions/paginated?limit=20&offset=0'
     );
@@ -318,7 +321,7 @@ describe('api client', () => {
       statusText: 'Unprocessable Entity',
       json: async () => ({ detail: 'Offset must be a non-negative integer' }),
     });
-    await expect(api.fetchPaginatedTransactions({ offset: -1 })).rejects.toThrow(
+    await expect(api.fetchTransactionsPaginated({ offset: -1 })).rejects.toThrow(
       'Offset must be a non-negative integer'
     );
   });

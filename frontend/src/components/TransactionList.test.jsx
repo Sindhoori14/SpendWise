@@ -16,138 +16,167 @@ function buildTransactions(count, startId = 1) {
 
 describe('TransactionList pagination UI', () => {
   it('displays accurate range, total count, page indicator, and disabled states on first page', () => {
-    const onPrevPage = vi.fn();
-    const onNextPage = vi.fn();
+    const onPageChange = vi.fn();
 
     render(
       <TransactionList
-        transactions={buildTransactions(50)}
+        transactions={buildTransactions(15)}
         loading={false}
         isFetching={false}
-        total={125}
-        limit={50}
-        offset={0}
+        totalCount={35}
+        pageSize={15}
+        currentOffset={0}
         hasMore={true}
-        onPrevPage={onPrevPage}
-        onNextPage={onNextPage}
+        onPageChange={onPageChange}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onOpenAddModal={vi.fn()}
       />
     );
 
-    expect(screen.getByText('Showing 1–50 of 125')).toBeInTheDocument();
+    expect(screen.getByText('Showing 1–15 of 35 records')).toBeInTheDocument();
     expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
 
     const nav = screen.getByRole('navigation', { name: 'Transactions pagination' });
     expect(nav).toBeInTheDocument();
 
-    const prevButton = screen.getByRole('button', { name: 'Previous page' });
-    const nextButton = screen.getByRole('button', { name: 'Next page' });
+    const prevButton = screen.getByRole('button', { name: 'Previous' });
+    const nextButton = screen.getByRole('button', { name: 'Next' });
     expect(prevButton).toBeDisabled();
     expect(nextButton).toBeEnabled();
 
     fireEvent.click(prevButton);
-    expect(onPrevPage).not.toHaveBeenCalled();
+    expect(onPageChange).not.toHaveBeenCalled();
 
     fireEvent.click(nextButton);
-    expect(onNextPage).toHaveBeenCalledTimes(1);
+    expect(onPageChange).toHaveBeenCalledWith(15);
   });
 
   it('enables both navigation buttons on middle pages and disables Next on final partial page', () => {
-    const onPrevPage = vi.fn();
-    const onNextPage = vi.fn();
+    const onPageChange = vi.fn();
 
     const { rerender } = render(
       <TransactionList
-        transactions={buildTransactions(50, 51)}
+        transactions={buildTransactions(15, 16)}
         loading={false}
         isFetching={false}
-        total={125}
-        limit={50}
-        offset={50}
+        totalCount={35}
+        pageSize={15}
+        currentOffset={15}
         hasMore={true}
-        onPrevPage={onPrevPage}
-        onNextPage={onNextPage}
+        onPageChange={onPageChange}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onOpenAddModal={vi.fn()}
       />
     );
 
-    expect(screen.getByText('Showing 51–100 of 125')).toBeInTheDocument();
+    expect(screen.getByText('Showing 16–30 of 35 records')).toBeInTheDocument();
     expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
 
-    const prevButton = screen.getByRole('button', { name: 'Previous page' });
-    const nextButton = screen.getByRole('button', { name: 'Next page' });
+    const prevButton = screen.getByRole('button', { name: 'Previous' });
+    const nextButton = screen.getByRole('button', { name: 'Next' });
     expect(prevButton).toBeEnabled();
     expect(nextButton).toBeEnabled();
 
     fireEvent.click(prevButton);
-    expect(onPrevPage).toHaveBeenCalledTimes(1);
+    expect(onPageChange).toHaveBeenCalledWith(0);
 
-    // Final partial page (records 101..125)
+    // Final partial page (records 31..35)
     rerender(
       <TransactionList
-        transactions={buildTransactions(25, 101)}
+        transactions={buildTransactions(5, 31)}
         loading={false}
         isFetching={false}
-        total={125}
-        limit={50}
-        offset={100}
+        totalCount={35}
+        pageSize={15}
+        currentOffset={30}
         hasMore={false}
-        onPrevPage={onPrevPage}
-        onNextPage={onNextPage}
+        onPageChange={onPageChange}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onOpenAddModal={vi.fn()}
       />
     );
 
-    expect(screen.getByText('Showing 101–125 of 125')).toBeInTheDocument();
+    expect(screen.getByText('Showing 31–35 of 35 records')).toBeInTheDocument();
     expect(screen.getByText('Page 3 of 3')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Previous page' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 
   it('prevents duplicate navigation while a page request is in progress', () => {
-    const onPrevPage = vi.fn();
-    const onNextPage = vi.fn();
+    const onPageChange = vi.fn();
 
     render(
       <TransactionList
-        transactions={buildTransactions(50, 1)}
+        transactions={buildTransactions(15, 1)}
         loading={false}
         isFetching={true}
-        total={75}
-        limit={50}
-        offset={50}
+        totalCount={25}
+        pageSize={15}
+        currentOffset={15}
         loadedOffset={0}
         hasMore={true}
-        onPrevPage={onPrevPage}
-        onNextPage={onNextPage}
+        onPageChange={onPageChange}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onOpenAddModal={vi.fn()}
       />
     );
 
-    // Keeps visible row range anchored to loadedOffset=0 (not misleading 51–100 of 75) during transition
-    expect(screen.getByText('Showing 1–50 of 75')).toBeInTheDocument();
-    expect(screen.queryByText('Showing 51–100 of 75')).not.toBeInTheDocument();
+    // Keeps visible row range anchored to loadedOffset=0 during transition
+    expect(screen.getByText('Showing 1–15 of 25 records')).toBeInTheDocument();
+    expect(screen.queryByText('Showing 16–30 of 25 records')).not.toBeInTheDocument();
     expect(screen.getByText('Loading page...')).toBeInTheDocument();
     expect(screen.getByText('Loading page...')).toHaveAttribute('aria-live', 'polite');
     expect(document.querySelector('.table-card')).toHaveAttribute('aria-busy', 'true');
 
-    const prevButton = screen.getByRole('button', { name: 'Previous page' });
-    const nextButton = screen.getByRole('button', { name: 'Next page' });
+    const prevButton = screen.getByRole('button', { name: 'Previous' });
+    const nextButton = screen.getByRole('button', { name: 'Next' });
     expect(prevButton).toBeDisabled();
     expect(nextButton).toBeDisabled();
 
     fireEvent.click(prevButton);
     fireEvent.click(nextButton);
-    expect(onPrevPage).not.toHaveBeenCalled();
-    expect(onNextPage).not.toHaveBeenCalled();
+    expect(onPageChange).not.toHaveBeenCalled();
+  });
+
+  it('guards non-array recurringRules without crashing and marks matching recurring rows', () => {
+    const txs = buildTransactions(2, 1);
+
+    const { rerender } = render(
+      <TransactionList
+        transactions={txs}
+        recurringRules={{ unexpected: true }}
+        totalCount={2}
+        pageSize={15}
+        currentOffset={0}
+        hasMore={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onOpenAddModal={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Transaction 1')).toBeInTheDocument();
+    expect(screen.queryByText('Recurring')).not.toBeInTheDocument();
+
+    rerender(
+      <TransactionList
+        transactions={txs}
+        recurringRules={[{ title: 'Transaction 1', type: 'expense', category: 'Groceries' }]}
+        totalCount={2}
+        pageSize={15}
+        currentOffset={0}
+        hasMore={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onOpenAddModal={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Recurring')).toBeInTheDocument();
   });
 
   it('shows empty state without pagination controls when no transactions match and skeleton during initial load', () => {
@@ -157,12 +186,11 @@ describe('TransactionList pagination UI', () => {
         transactions={[]}
         loading={true}
         isFetching={true}
-        total={0}
-        limit={50}
-        offset={0}
+        totalCount={0}
+        pageSize={15}
+        currentOffset={0}
         hasMore={false}
-        onPrevPage={vi.fn()}
-        onNextPage={vi.fn()}
+        onPageChange={vi.fn()}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onOpenAddModal={onOpenAddModal}
@@ -177,12 +205,11 @@ describe('TransactionList pagination UI', () => {
         transactions={[]}
         loading={false}
         isFetching={false}
-        total={0}
-        limit={50}
-        offset={0}
+        totalCount={0}
+        pageSize={15}
+        currentOffset={0}
         hasMore={false}
-        onPrevPage={vi.fn()}
-        onNextPage={vi.fn()}
+        onPageChange={vi.fn()}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onOpenAddModal={onOpenAddModal}

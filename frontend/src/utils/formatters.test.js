@@ -3,6 +3,7 @@ import {
   CATEGORY_COLORS,
   formatCurrency,
   formatDate,
+  formatPeriodLabel,
   getCategoryColor,
 } from './formatters';
 
@@ -66,5 +67,20 @@ describe('getCategoryColor', () => {
     expect(first).not.toBe(second);
     expect(wrapped).toBe(first);
     expect(getCategoryColor('')).toBe(first);
+  });
+});
+
+describe('formatPeriodLabel', () => {
+  it('formats active start and end date boundaries and omits blank values', () => {
+    expect(formatPeriodLabel('', '')).toBeNull();
+    expect(formatPeriodLabel('   ', null)).toBeNull();
+    expect(formatPeriodLabel(undefined, '')).toBeNull();
+
+    expect(formatPeriodLabel('2026-10-15', '2026-10-15')).toBe(formatDate('2026-10-15'));
+    expect(formatPeriodLabel(' 2026-10-01 ', ' 2026-10-31 ')).toBe(
+      `${formatDate('2026-10-01')} – ${formatDate('2026-10-31')}`
+    );
+    expect(formatPeriodLabel('2026-10-05', '')).toBe(`From ${formatDate('2026-10-05')}`);
+    expect(formatPeriodLabel('', '2026-10-20')).toBe(`Up to ${formatDate('2026-10-20')}`);
   });
 });
