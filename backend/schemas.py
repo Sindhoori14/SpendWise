@@ -346,3 +346,128 @@ class ImportResponse(BaseModel):
     imported_count: int
     skipped_count: int
     errors: List[ImportErrorItem]
+
+
+RecurringFrequency = Literal["daily", "weekly", "monthly", "yearly"]
+
+
+class RecurringTransactionBase(BaseModel):
+    title: str = Field(..., min_length=1, max_length=100)
+    amount: float = Field(
+        ...,
+        ge=MIN_TRANSACTION_AMOUNT,
+        le=MAX_TRANSACTION_AMOUNT,
+        allow_inf_nan=False,
+    )
+    type: Literal["income", "expense"]
+    category: str = Field(..., min_length=1, max_length=50)
+    frequency: RecurringFrequency
+    next_run_date: str = Field(..., description="Next scheduled run date (YYYY-MM-DD)")
+    is_active: bool = True
+    description: Optional[str] = Field(None, max_length=500)
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def reject_bool_amount(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("Amount must be a valid number")
+        return v
+
+    @field_validator("amount")
+    @classmethod
+    def validate_amount(cls, v: float) -> float:
+        return validate_and_round_amount(v)
+
+    @field_validator("title", "category")
+    @classmethod
+    def validate_non_empty_str(cls, v: str, info) -> str:
+        clean = v.strip()
+        if not clean:
+            raise ValueError(f"{info.field_name.capitalize()} cannot be empty or only whitespace")
+        return clean
+
+    @field_validator("next_run_date")
+    @classmethod
+    def validate_next_run_date(cls, v: str) -> str:
+        return validate_iso_date(v, "next_run_date")
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        clean = v.strip()
+        return clean if clean else None
+
+
+class RecurringTransactionCreate(RecurringTransactionBase):
+    pass
+
+
+class RecurringTransactionUpdate(BaseModel):
+    title: Optional[str] = Field(None, min_length=1, max_length=100)
+    amount: Optional[float] = Field(
+        None,
+        ge=MIN_TRANSACTION_AMOUNT,
+        le=MAX_TRANSACTION_AMOUNT,
+        allow_inf_nan=False,
+    )
+    type: Optional[Literal["income", "expense"]] = None
+    category: Optional[str] = Field(None, min_length=1, max_length=50)
+    frequency: Optional[RecurringFrequency] = None
+    next_run_date: Optional[str] = None
+    is_active: Optional[bool] = None
+    description: Optional[str] = Field(None, max_length=500)
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def reject_bool_amount(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("Amount must be a valid number")
+        return v
+
+    @field_validator("title", "amount", "type", "category", "frequency", "next_run_date", "is_active", mode="before")
+    @classmethod
+    def prevent_null_on_required_fields(cls, v, info):
+        if v is None:
+            raise ValueError(f"'{info.field_name}' cannot be null. To leave unchanged, omit this field.")
+        return v
+
+    @field_validator("amount")
+    @classmethod
+    def validate_amount(cls, v: Optional[float]) -> Optional[float]:
+        if v is not None:
+            return validate_and_round_amount(v)
+        return v
+
+    @field_validator("title", "category")
+    @classmethod
+    def validate_non_empty_str(cls, v: Optional[str], info) -> Optional[str]:
+        if v is not None:
+            clean = v.strip()
+            if not clean:
+                raise ValueError(f"{info.field_name.capitalize()} cannot be empty")
+            return clean
+        return v
+
+    @field_validator("next_run_date")
+    @classmethod
+    def validate_next_run_date(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            return validate_iso_date(v, "next_run_date")
+        return v
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        clean = v.strip()
+        return clean if clean else None
+
+
+class RecurringTransactionResponse(RecurringTransactionBase):
+    id: int
+    created_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
