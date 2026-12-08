@@ -2073,8 +2073,28 @@ html, body {
   color: var(--text-muted);
 }
 
-.pagination-loading-status {
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--text-muted);
+@media (max-width: 768px) {
+  .header-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.45rem;
+  }
+
+  .date-range-group {
+    width: 100%;
+  }
+
+  .date-input-pill {
+    flex: 1;
+    min-width: 125px;
+  }
+
+  .chart-view-tabs {
+    width: 100%;
+  }
+
+  .chart-view-tab {
+    flex: 1;
+    text-align: center;
+  }
 }
