@@ -1733,3 +1733,22 @@ html, body {
   border-color: #fde68a;
   color: #92400e;
 }
+
+/* Monthly Trend Chart */
+.trend-chart-wrapper {
+  width: 100%;
+  min-height: 290px;
+}
+
+.tooltip-trend-row {
+  font-size: 0.82rem;
+  margin-top: 0.2rem;
+}
+
+.tooltip-trend-row.income {
+  color: var(--income-color);
+}
+
+.tooltip-trend-row.expense {
+  color: var(--expense-color);
+}
