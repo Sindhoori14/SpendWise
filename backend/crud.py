@@ -805,3 +805,39 @@ def delete_recurring_transaction(db: Session, recurring_id: int) -> bool:
     db.delete(db_obj)
     _commit_with_rollback(db)
     return True
+
+
+def get_recurring_summary(db: Session) -> Dict[str, Any]:
+    """Compute normalized monthly committed income/expenses for active recurring rules."""
+    multipliers = {
+        "daily": 30.0,
+        "weekly": 52.0 / 12.0,
+        "monthly": 1.0,
+        "yearly": 1.0 / 12.0,
+    }
+    rules = db.query(RecurringTransaction).all()
+    active_count = 0
+    paused_count = 0
+    monthly_income = 0.0
+    monthly_expenses = 0.0
+
+    for rule in rules:
+        if not rule.is_active:
+            paused_count += 1
+            continue
+        active_count += 1
+        monthly_equiv = float(rule.amount) * multipliers.get(rule.frequency, 1.0)
+        if rule.type == "income":
+            monthly_income += monthly_equiv
+        else:
+            monthly_expenses += monthly_equiv
+
+    monthly_income = round(monthly_income, 2)
+    monthly_expenses = round(monthly_expenses, 2)
+    return {
+        "active_count": active_count,
+        "paused_count": paused_count,
+        "monthly_income": monthly_income,
+        "monthly_expenses": monthly_expenses,
+        "net_monthly": round(monthly_income - monthly_expenses, 2),
+    }

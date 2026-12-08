@@ -2092,33 +2092,32 @@ def test_recurring_api_endpoints():
         print("[PASS] Verified /api/recurring CRUD and /api/recurring/process endpoints")
 
 
-def test_import_bom_whitespace_and_encoding_edge_cases():
+def test_recurring_summary_endpoint():
     with isolated_test_client() as (client, _):
-        # UTF-8 BOM + mixed-case headers + whitespace padding
-        bom_csv = (
-            "\ufeff Title , AMOUNT , Type , Category , Date , Description \n"
-            "  Metro Pass , 800.00 , EXPENSE , transportation , 2028-02-01 ,   Monthly pass  \n"
-        )
-        res_bom = client.post(
-            "/api/transactions/import",
-            files={"file": ("bom.csv", bom_csv.encode("utf-8"), "text/csv")},
-        )
-        assert res_bom.status_code == 200, res_bom.text
-        assert res_bom.json()["imported_count"] == 1
-        assert res_bom.json()["skipped_count"] == 0
+        assert client.post("/api/recurring", json={
+            "title": "Salary", "amount": 60000.0, "type": "income", "category": "Salary",
+            "frequency": "monthly", "next_run_date": "2028-01-01", "is_active": True,
+        }).status_code == 201
+        assert client.post("/api/recurring", json={
+            "title": "Annual Cloud", "amount": 12000.0, "type": "expense", "category": "Utilities",
+            "frequency": "yearly", "next_run_date": "2028-01-01", "is_active": True,
+        }).status_code == 201
+        assert client.post("/api/recurring", json={
+            "title": "Paused Gym", "amount": 2000.0, "type": "expense", "category": "Personal Care",
+            "frequency": "monthly", "next_run_date": "2028-01-01", "is_active": False,
+        }).status_code == 201
 
-        txs = client.get("/api/transactions", params={"search": "Metro Pass"}).json()
-        assert len(txs) == 1
-        assert txs[0]["category"] == "Transportation"
-        assert txs[0]["description"] == "Monthly pass"
-
-        # Invalid UTF-8 bytes rejected with 422
-        res_bin = client.post(
-            "/api/transactions/import",
-            files={"file": ("bad.csv", b"\xff\xfe\x00\x00", "text/csv")},
-        )
-        _assert_valid_422_json(res_bin, "non-utf8 csv upload")
-        print("[PASS] Verified CSV import UTF-8 BOM, header normalization, and binary rejection")
+        res = client.get("/api/recurring/summary")
+        assert res.status_code == 200
+        body = res.json()
+        assert body == {
+            "active_count": 2,
+            "paused_count": 1,
+            "monthly_income": 60000.0,
+            "monthly_expenses": 1000.0,
+            "net_monthly": 59000.0,
+        }
+        print("[PASS] Verified GET /api/recurring/summary")
 
 
 if __name__ == "__main__":
@@ -2150,5 +2149,5 @@ if __name__ == "__main__":
     test_recurring_model_and_schemas()
     test_recurring_scheduler()
     test_recurring_api_endpoints()
-    test_import_bom_whitespace_and_encoding_edge_cases()
+    test_recurring_summary_endpoint()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")

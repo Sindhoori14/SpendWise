@@ -57,6 +57,7 @@ try:
         RecurringTransactionUpdate,
         RecurringTransactionResponse,
         RecurringProcessResponse,
+        RecurringSummaryResponse,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
@@ -79,6 +80,7 @@ except ImportError:
         RecurringTransactionUpdate,
         RecurringTransactionResponse,
         RecurringProcessResponse,
+        RecurringSummaryResponse,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
@@ -465,6 +467,13 @@ def list_recurring_transactions(db: Session = Depends(get_db)):
     """List all recurring transaction rules."""
     with handle_db_errors("listing recurring transactions"):
         return crud.get_recurring_transactions(db=db)
+
+
+@app.get("/api/recurring/summary", response_model=RecurringSummaryResponse, tags=["Recurring"])
+def get_recurring_summary(db: Session = Depends(get_db)):
+    """Get normalized monthly committed income/expenses across active recurring rules."""
+    with handle_db_errors("summarizing recurring transactions"):
+        return crud.get_recurring_summary(db=db)
 
 
 @app.post(

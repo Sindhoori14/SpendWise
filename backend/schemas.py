@@ -477,3 +477,11 @@ class RecurringProcessResponse(BaseModel):
     processed_rules: int
     created_transactions: int
     as_of_date: str
+
+
+class RecurringSummaryResponse(BaseModel):
+    active_count: int
+    paused_count: int
+    monthly_income: float
+    monthly_expenses: float
+    net_monthly: float
