@@ -1830,6 +1830,39 @@ def test_exporter_service():
     print("[PASS] Verified backend/exporter.py CSV and JSON stream serialization")
 
 
+def test_export_endpoint():
+    import csv
+    import io
+
+    with isolated_test_client() as (client, _):
+        res_csv = client.get("/api/transactions/export", params={"format": "csv"})
+        assert res_csv.status_code == 200
+        assert "text/csv" in res_csv.headers["content-type"]
+        assert "spendwise_transactions.csv" in res_csv.headers["content-disposition"]
+        csv_rows = list(csv.DictReader(io.StringIO(res_csv.text)))
+        assert len(csv_rows) == 7
+
+        res_json = client.get("/api/transactions/export", params={"format": "json"})
+        assert res_json.status_code == 200
+        assert "application/json" in res_json.headers["content-type"]
+        assert "spendwise_transactions.json" in res_json.headers["content-disposition"]
+        json_rows = res_json.json()
+        assert len(json_rows) == 7
+
+        # Filtered export
+        res_exp = client.get("/api/transactions/export", params={"format": "json", "type": "expense"})
+        assert res_exp.status_code == 200
+        assert len(res_exp.json()) == 5
+
+        # Invalid format returns 422
+        _assert_valid_422_json(
+            client.get("/api/transactions/export", params={"format": "xml"}),
+            "invalid export format",
+        )
+
+        print("[PASS] Verified GET /api/transactions/export CSV and JSON downloads")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1854,4 +1887,5 @@ if __name__ == "__main__":
     test_monthly_aggregation_crud()
     test_trends_endpoint()
     test_exporter_service()
+    test_export_endpoint()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
