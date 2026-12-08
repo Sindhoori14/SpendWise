@@ -16,6 +16,15 @@ export default function ImportModal({ isOpen, onClose, onImportComplete }) {
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleFileChange = (e) => {
@@ -49,7 +58,13 @@ export default function ImportModal({ isOpen, onClose, onImportComplete }) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-window budget-modal-window" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-window budget-modal-window"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Import Transactions CSV"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <div>
             <h3 className="modal-title">Import Transactions (CSV)</h3>

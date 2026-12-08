@@ -55,6 +55,15 @@ export default function BudgetModal({
     }
   }, [isOpen, selectedMonthYear]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const monthBudgets = budgets.filter((b) => b.month_year === monthYear);
@@ -120,7 +129,13 @@ export default function BudgetModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-window budget-modal-window" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-window budget-modal-window"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Monthly Category Budgets"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <div>
             <h3 className="modal-title">Monthly Category Budgets</h3>

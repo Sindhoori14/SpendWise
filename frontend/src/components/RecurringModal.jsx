@@ -63,6 +63,15 @@ export default function RecurringModal({
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleStartEdit = (rule) => {
@@ -138,7 +147,13 @@ export default function RecurringModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-window budget-modal-window" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-window budget-modal-window"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Recurring Bills and Subscriptions"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <div>
             <h3 className="modal-title">Recurring Bills & Subscriptions</h3>
