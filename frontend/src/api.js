@@ -24,21 +24,49 @@ async function handleResponse(response) {
   return response.json();
 }
 
-export async function fetchSummary({ signal } = {}) {
-  const url = `${API_BASE_URL}/summary`;
+function buildTransactionFilterParams({ search = '', type = '', category = '' } = {}) {
+  const params = new URLSearchParams();
+  const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+  if (trimmedSearch) params.append('search', trimmedSearch);
+  if (type && type !== 'all') params.append('type', type);
+  if (category && category !== 'all') params.append('category', category);
+  return params;
+}
+
+async function fetchWithOptionalSignal(url, signal) {
   const response = signal ? await fetch(url, { signal }) : await fetch(url);
   return handleResponse(response);
 }
 
-export async function fetchTransactions({ search = '', type = '', category = '', signal } = {}) {
-  const params = new URLSearchParams();
-  if (search.trim()) params.append('search', search.trim());
-  if (type && type !== 'all') params.append('type', type);
-  if (category && category !== 'all') params.append('category', category);
+export async function fetchSummary({ signal } = {}) {
+  return fetchWithOptionalSignal(`${API_BASE_URL}/summary`, signal);
+}
 
-  const url = `${API_BASE_URL}/transactions${params.toString() ? `?${params.toString()}` : ''}`;
-  const response = signal ? await fetch(url, { signal }) : await fetch(url);
-  return handleResponse(response);
+export async function fetchTransactions({ search = '', type = '', category = '', signal } = {}) {
+  const params = buildTransactionFilterParams({ search, type, category });
+  const queryString = params.toString();
+  const url = `${API_BASE_URL}/transactions${queryString ? `?${queryString}` : ''}`;
+  return fetchWithOptionalSignal(url, signal);
+}
+
+export async function fetchPaginatedTransactions({
+  search = '',
+  type = '',
+  category = '',
+  limit,
+  offset,
+  signal,
+} = {}) {
+  const params = buildTransactionFilterParams({ search, type, category });
+  if (limit !== undefined && limit !== null && limit !== '') {
+    params.append('limit', String(limit));
+  }
+  if (offset !== undefined && offset !== null && offset !== '') {
+    params.append('offset', String(offset));
+  }
+  const queryString = params.toString();
+  const url = `${API_BASE_URL}/transactions/paginated${queryString ? `?${queryString}` : ''}`;
+  return fetchWithOptionalSignal(url, signal);
 }
 
 export async function createTransaction(transactionData) {
@@ -71,7 +99,5 @@ export async function deleteTransaction(id) {
 }
 
 export async function fetchCategories({ signal } = {}) {
-  const url = `${API_BASE_URL}/categories`;
-  const response = signal ? await fetch(url, { signal }) : await fetch(url);
-  return handleResponse(response);
+  return fetchWithOptionalSignal(`${API_BASE_URL}/categories`, signal);
 }

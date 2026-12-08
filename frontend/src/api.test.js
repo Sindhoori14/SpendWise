@@ -184,5 +184,85 @@ describe('api client', () => {
       '/api/transactions?search=rent',
       { signal: controller.signal }
     );
+
+    await api.fetchPaginatedTransactions({
+      search: 'rent',
+      limit: 25,
+      offset: 50,
+      signal: controller.signal,
+    });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      '/api/transactions/paginated?search=rent&limit=25&offset=50',
+      { signal: controller.signal }
+    );
+  });
+
+  it('fetches paginated transactions with optional filter/pagination params and handles errors', async () => {
+    const api = await import('./api');
+    const paginatedPayload = {
+      items: [{ id: 1, title: 'Coffee', amount: 150, type: 'expense', category: 'Food & Dining', date: '2026-10-15' }],
+      total: 125,
+      limit: 50,
+      offset: 50,
+      has_more: true,
+    };
+
+    globalThis.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => paginatedPayload,
+    });
+    const fullResult = await api.fetchPaginatedTransactions({
+      search: '  coffee & tea ',
+      type: 'expense',
+      category: 'Food & Dining',
+      limit: 50,
+      offset: 50,
+    });
+    expect(fullResult).toEqual(paginatedPayload);
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      '/api/transactions/paginated?search=coffee+%26+tea&type=expense&category=Food+%26+Dining&limit=50&offset=50'
+    );
+
+    // Optional defaults omit empty/all/null/undefined values
+    globalThis.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ items: [], total: 0, limit: 50, offset: 0, has_more: false }),
+    });
+    await api.fetchPaginatedTransactions();
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions/paginated');
+
+    globalThis.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ items: [], total: 0, limit: 50, offset: 0, has_more: false }),
+    });
+    await api.fetchPaginatedTransactions({
+      search: '   ',
+      type: 'all',
+      category: 'all',
+      limit: null,
+      offset: undefined,
+    });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/transactions/paginated');
+
+    // Explicitly passing offset=0 preserves offset=0 in query string
+    globalThis.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ items: [], total: 0, limit: 20, offset: 0, has_more: false }),
+    });
+    await api.fetchPaginatedTransactions({ limit: 20, offset: 0 });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      '/api/transactions/paginated?limit=20&offset=0'
+    );
+
+    // Error handling matches existing handleResponse conventions
+    globalThis.fetch.mockResolvedValueOnce({
+      ok: false,
+      status: 422,
+      statusText: 'Unprocessable Entity',
+      json: async () => ({ detail: 'Offset must be a non-negative integer' }),
+    });
+    await expect(api.fetchPaginatedTransactions({ offset: -1 })).rejects.toThrow(
+      'Offset must be a non-negative integer'
+    );
   });
 });
