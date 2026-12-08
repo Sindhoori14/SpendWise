@@ -68,6 +68,7 @@ SpendWise/
         │   ├── Header.jsx           # App bar & Add Transaction CTA
         │   ├── SummaryCards.jsx     # Net Balance, Income, Expenses, Savings Rate
         │   ├── CategoryChart.jsx    # Recharts Donut & Bar spending breakdown
+        │   ├── MonthlyTrendChart.jsx # Recharts monthly income vs expense trends
         │   ├── FilterBar.jsx        # Search, type tabs, and category dropdown
         │   ├── TransactionList.jsx  # Recent transactions table with Edit/Delete
         │   ├── TransactionModal.jsx # Add / Edit transaction dialog
