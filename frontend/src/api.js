@@ -163,8 +163,17 @@ export async function deleteBudget(id) {
   return handleResponse(response);
 }
 
-export async function downloadTransactionsExport(format = 'csv') {
-  const url = `${API_BASE_URL}/transactions/export?format=${encodeURIComponent(format)}`;
+export async function downloadTransactionsExport(
+  format = 'csv',
+  { search = '', type = '', category = '', startDate = '', endDate = '' } = {}
+) {
+  const params = new URLSearchParams({ format });
+  if (search.trim()) params.append('search', search.trim());
+  if (type && type !== 'all') params.append('type', type);
+  if (category && category !== 'all') params.append('category', category);
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
+  const url = `${API_BASE_URL}/transactions/export?${params.toString()}`;
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Export failed (HTTP ${response.status})`);

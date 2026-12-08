@@ -542,10 +542,16 @@ export default function App() {
     }
   };
 
-  // Export transactions as CSV or JSON
+  // Export transactions as CSV or JSON (respecting active filters)
   const handleExport = async (format) => {
     try {
-      await downloadTransactionsExport(format);
+      await downloadTransactionsExport(format, {
+        search: debouncedSearch,
+        type: selectedType,
+        category: selectedCategory,
+        startDate,
+        endDate,
+      });
       showToast(`Exported transactions as ${format.toUpperCase()}`, 'success');
     } catch (err) {
       showToast(err.message || 'Failed to export transactions', 'error');
