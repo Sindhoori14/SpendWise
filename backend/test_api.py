@@ -1780,6 +1780,56 @@ def test_trends_endpoint():
         print("[PASS] Verified GET /api/trends endpoint and months validation")
 
 
+def test_exporter_service():
+    import csv
+    import io
+
+    try:
+        from backend.exporter import serialize_transactions_csv, serialize_transactions_json
+    except ImportError:
+        from exporter import serialize_transactions_csv, serialize_transactions_json
+
+    sample = [
+        Transaction(
+            id=1,
+            title='Lunch, "Special"',
+            amount=450.5,
+            type="expense",
+            category="Food & Dining",
+            date="2027-01-10",
+            description="Team lunch",
+        ),
+        Transaction(
+            id=2,
+            title="Salary",
+            amount=85000.0,
+            type="income",
+            category="Salary",
+            date="2027-01-01",
+            description=None,
+        ),
+    ]
+
+    csv_stream = serialize_transactions_csv(sample)
+    rows = list(csv.DictReader(io.StringIO(csv_stream.getvalue())))
+    assert len(rows) == 2
+    assert rows[0]["title"] == 'Lunch, "Special"'
+    assert rows[0]["amount"] == "450.5"
+    assert rows[1]["description"] == ""
+
+    json_stream = serialize_transactions_json(sample)
+    parsed = json.loads(json_stream.getvalue().decode("utf-8"))
+    assert len(parsed) == 2
+    assert parsed[0]["title"] == 'Lunch, "Special"'
+    assert parsed[1]["amount"] == 85000.0
+
+    # Empty export
+    assert list(csv.DictReader(io.StringIO(serialize_transactions_csv([]).getvalue()))) == []
+    assert json.loads(serialize_transactions_json([]).getvalue().decode("utf-8")) == []
+
+    print("[PASS] Verified backend/exporter.py CSV and JSON stream serialization")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1803,4 +1853,5 @@ if __name__ == "__main__":
     test_budget_crud_and_utilization()
     test_monthly_aggregation_crud()
     test_trends_endpoint()
+    test_exporter_service()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
