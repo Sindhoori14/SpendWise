@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 try:
     from backend import crud, main as main_module
     from backend.database import Base, get_db as orig_get_db
-    from backend.models import Transaction, Budget
+    from backend.models import Transaction, Budget, RecurringTransaction
     from backend.schemas import (
         MAX_TRANSACTION_AMOUNT,
         TransactionCreate,
@@ -25,12 +25,15 @@ try:
         BudgetCreate,
         BudgetUpdate,
         BudgetResponse,
+        RecurringTransactionCreate,
+        RecurringTransactionUpdate,
+        RecurringTransactionResponse,
     )
 except ImportError:
     import crud
     import main as main_module
     from database import Base, get_db as orig_get_db
-    from models import Transaction, Budget
+    from models import Transaction, Budget, RecurringTransaction
     from schemas import (
         MAX_TRANSACTION_AMOUNT,
         TransactionCreate,
@@ -38,6 +41,9 @@ except ImportError:
         BudgetCreate,
         BudgetUpdate,
         BudgetResponse,
+        RecurringTransactionCreate,
+        RecurringTransactionUpdate,
+        RecurringTransactionResponse,
     )
 
 
@@ -1903,6 +1909,75 @@ def test_import_endpoint():
         print("[PASS] Verified POST /api/transactions/import row validation and counts")
 
 
+def test_recurring_model_and_schemas():
+    from pydantic import ValidationError
+
+    valid = RecurringTransactionCreate(
+        title="  Netflix  ",
+        amount=649.125,
+        type="expense",
+        category="Entertainment",
+        frequency="monthly",
+        next_run_date="2027-08-01",
+    )
+    assert valid.title == "Netflix"
+    assert valid.amount == 649.13
+    assert valid.is_active is True
+
+    for bad in (
+        {"title": " ", "amount": 100, "type": "expense", "category": "Utilities", "frequency": "monthly", "next_run_date": "2027-08-01"},
+        {"title": "Plan", "amount": 100, "type": "expense", "category": "Utilities", "frequency": "hourly", "next_run_date": "2027-08-01"},
+        {"title": "Plan", "amount": 100, "type": "expense", "category": "Utilities", "frequency": "monthly", "next_run_date": "2027-02-30"},
+    ):
+        raised = False
+        try:
+            RecurringTransactionCreate(**bad)
+        except ValidationError:
+            raised = True
+        assert raised, f"RecurringTransactionCreate should reject {bad}"
+
+    upd = RecurringTransactionUpdate(is_active=False)
+    assert upd.is_active is False
+
+    with isolated_test_client() as (_, TestingSessionLocal):
+        with TestingSessionLocal() as db:
+            rec = RecurringTransaction(
+                title="Internet",
+                amount=999.0,
+                type="expense",
+                category="Utilities",
+                frequency="monthly",
+                next_run_date="2027-08-05",
+                is_active=True,
+            )
+            db.add(rec)
+            db.commit()
+            db.refresh(rec)
+            resp = RecurringTransactionResponse.model_validate(rec)
+            assert resp.id == rec.id
+            assert resp.frequency == "monthly"
+
+            # CheckConstraint rejects invalid frequency
+            bad_rec = RecurringTransaction(
+                title="Bad Freq",
+                amount=100.0,
+                type="expense",
+                category="Utilities",
+                frequency="quarterly",
+                next_run_date="2027-08-05",
+            )
+            db.add(bad_rec)
+            failed = False
+            try:
+                db.commit()
+            except IntegrityError:
+                failed = True
+                db.rollback()
+            assert failed, "Invalid frequency should violate CheckConstraint"
+
+        print("[PASS] Verified RecurringTransaction SQLAlchemy model and Pydantic schemas")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1929,4 +2004,5 @@ if __name__ == "__main__":
     test_exporter_service()
     test_export_endpoint()
     test_import_endpoint()
+    test_recurring_model_and_schemas()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
