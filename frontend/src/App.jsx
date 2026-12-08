@@ -132,6 +132,27 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
+  // Global keyboard shortcuts: 'n' for New Transaction, 'd' for Dark Mode
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = e.target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) {
+        return;
+      }
+      if (e.key === 'n') {
+        e.preventDefault();
+        setEditingTransaction(null);
+        setIsModalOpen(true);
+      } else if (e.key === 'd') {
+        e.preventDefault();
+        setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   // In-flight request cancellation and ordering guards
   const dashboardAbortRef = useRef(null);
   const dashboardRequestIdRef = useRef(0);
