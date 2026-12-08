@@ -1,6 +1,12 @@
 import { useState, useEffect } from 'react';
-import { X, Upload, FileSpreadsheet, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { X, Upload, Download, FileSpreadsheet, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { importTransactionsCsv } from '../api';
+
+const SAMPLE_CSV_CONTENT = [
+  'title,amount,type,category,date,description',
+  'Monthly Groceries,2450.50,expense,Groceries,2026-12-01,Supermarket essentials',
+  'Freelance Project,15000.00,income,Freelance,2026-12-05,UI consulting',
+].join('\n');
 
 export default function ImportModal({ isOpen, onClose, onImportComplete }) {
   const [selectedFile, setSelectedFile] = useState(null);
@@ -45,6 +51,18 @@ export default function ImportModal({ isOpen, onClose, onImportComplete }) {
     } finally {
       setIsUploading(false);
     }
+  };
+
+  const handleDownloadTemplate = () => {
+    const blob = new Blob([SAMPLE_CSV_CONTENT], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'spendwise_import_template.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -111,6 +129,15 @@ export default function ImportModal({ isOpen, onClose, onImportComplete }) {
           )}
 
           <div className="modal-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleDownloadTemplate}
+              style={{ marginRight: 'auto' }}
+            >
+              <Download size={15} />
+              <span>Sample CSV</span>
+            </button>
             <button type="button" className="btn-secondary" onClick={onClose}>
               Close
             </button>
