@@ -67,10 +67,8 @@ export default function App() {
   // UI state
   const [initialDashboardLoading, setInitialDashboardLoading] = useState(true);
   const [initialTxLoading, setInitialTxLoading] = useState(true);
-  const [isTxFetching, setIsTxFetching] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [summaryError, setSummaryError] = useState(null);
-  const [categoriesError, setCategoriesError] = useState(null);
+  const [dashboardError, setDashboardError] = useState(null);
   const [transactionsError, setTransactionsError] = useState(null);
 
   // Modal states
@@ -102,31 +100,24 @@ export default function App() {
   };
 
   // In-flight request cancellation and ordering guards
-  const summaryAbortRef = useRef(null);
-  const summaryRequestIdRef = useRef(0);
-  const categoriesAbortRef = useRef(null);
-  const categoriesRequestIdRef = useRef(0);
+  const dashboardAbortRef = useRef(null);
+  const dashboardRequestIdRef = useRef(0);
   const txAbortRef = useRef(null);
   const txRequestIdRef = useRef(0);
   const skipNextTxEffectRef = useRef(false);
   const refreshIdRef = useRef(0);
 
   const loading = initialDashboardLoading || initialTxLoading;
-  const dashboardError = summaryError || categoriesError;
   const connectionErrors = [dashboardError, transactionsError].filter(Boolean);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
   };
 
-  // Load summary metrics for the active date range
-  const loadSummary = useCallback(async ({
-    startDate: filterStartDate = '',
-    endDate: filterEndDate = '',
-    signal: externalSignal,
-  } = {}) => {
-    if (summaryAbortRef.current) {
-      summaryAbortRef.current.abort();
+  // Load summary and categories
+  const loadDashboardData = useCallback(async () => {
+    if (dashboardAbortRef.current) {
+      dashboardAbortRef.current.abort();
     }
     const controller = new AbortController();
     dashboardAbortRef.current = controller;
@@ -240,47 +231,30 @@ export default function App() {
       }
       if (!controller.signal.aborted && requestId === txRequestIdRef.current) {
         setInitialTxLoading(false);
-        setIsTxFetching(false);
       }
     }
   }, []);
 
-  // Debounce search input before triggering transaction queries and resetting pagination
+  // Debounce search input before triggering transaction queries
   useEffect(() => {
     if (search === debouncedSearch) return undefined;
     const timer = setTimeout(() => {
       setDebouncedSearch(search);
-      setOffset(0);
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search, debouncedSearch]);
 
-  // Load summary on mount and whenever active date range changes
+  // Initial dashboard summary & categories load (independent of filter changes)
   useEffect(() => {
-    const effectController = new AbortController();
-    loadSummary({
-      startDate: appliedDateRange.startDate,
-      endDate: appliedDateRange.endDate,
-      signal: effectController.signal,
-    });
+    loadDashboardData();
     return () => {
-      effectController.abort();
+      dashboardAbortRef.current?.abort();
     };
-  }, [appliedDateRange, loadSummary]);
-
-  // Initial categories load (independent of filter or date changes)
-  useEffect(() => {
-    const effectController = new AbortController();
-    loadCategories({ signal: effectController.signal });
-    return () => {
-      effectController.abort();
-    };
-  }, [loadCategories]);
+  }, [loadDashboardData]);
 
   // Abort any in-flight imperative requests (e.g. handleRefresh) on unmount
   useEffect(() => () => {
-    summaryAbortRef.current?.abort();
-    categoriesAbortRef.current?.abort();
+    dashboardAbortRef.current?.abort();
     txAbortRef.current?.abort();
   }, []);
 
@@ -305,83 +279,17 @@ export default function App() {
     };
   }, [debouncedSearch, selectedType, selectedCategory, startDate, endDate, offset, loadTransactions]);
 
-  const handleTypeFilterChange = (nextType) => {
-    if (nextType === selectedType) return;
-    setSelectedType(nextType);
-    setOffset(0);
-  };
-
-  const handleCategoryFilterChange = (nextCategory) => {
-    if (nextCategory === selectedCategory) return;
-    setSelectedCategory(nextCategory);
-    setOffset(0);
-  };
-
-  const applyDateRangeChange = (nextStartDate, nextEndDate) => {
-    setStartDate(nextStartDate);
-    setEndDate(nextEndDate);
-
-    const validation = validateDateRange(nextStartDate, nextEndDate);
-    if (!validation.valid) {
-      setDateRangeError(validation.error);
-      return;
-    }
-
-    setDateRangeError(null);
-    if (
-      validation.startDate === appliedDateRange.startDate &&
-      validation.endDate === appliedDateRange.endDate
-    ) {
-      return;
-    }
-
-    setAppliedDateRange({
-      startDate: validation.startDate,
-      endDate: validation.endDate,
-    });
-    setOffset(0);
-  };
-
-  const handleStartDateChange = (nextStartDate) => {
-    applyDateRangeChange(nextStartDate, endDate);
-  };
-
-  const handleEndDateChange = (nextEndDate) => {
-    applyDateRangeChange(startDate, nextEndDate);
-  };
-
-  const handleNextPage = useCallback(() => {
-    if (hasMore && !isTxFetching) {
-      setOffset((prev) => prev + limit);
-    }
-  }, [hasMore, isTxFetching, limit]);
-
-  const handlePrevPage = useCallback(() => {
-    if (offset > 0 && !isTxFetching) {
-      setOffset((prev) => Math.max(0, prev - limit));
-    }
-  }, [offset, isTxFetching, limit]);
-
-  // Refresh handler preserving active valid dates and page state
+  // Refresh handler
   const handleRefresh = async () => {
     const refreshId = ++refreshIdRef.current;
     setIsRefreshing(true);
-    const hasPendingSearch = search !== debouncedSearch;
-    const effectiveOffset = hasPendingSearch ? 0 : offset;
-    if (hasPendingSearch) {
+    if (search !== debouncedSearch) {
       skipNextTxEffectRef.current = true;
       setDebouncedSearch(search);
-      if (offset !== 0) {
-        setOffset(0);
-      }
     }
     try {
-      const [summaryOk, categoriesOk, transactionsOk] = await Promise.all([
-        loadSummary({
-          startDate: appliedDateRange.startDate,
-          endDate: appliedDateRange.endDate,
-        }),
-        loadCategories(),
+      const [dashboardOk, transactionsOk] = await Promise.all([
+        loadDashboardData(),
         loadTransactions({
           search,
           type: selectedType,
@@ -391,13 +299,9 @@ export default function App() {
           offset,
         }),
       ]);
-      const anyFailed =
-        summaryOk === false || categoriesOk === false || transactionsOk === false;
-      const allSucceeded =
-        summaryOk === true && categoriesOk === true && transactionsOk === true;
-      if (allSucceeded) {
+      if (dashboardOk === true && transactionsOk === true) {
         showToast('Dashboard refreshed successfully', 'success');
-      } else if (anyFailed) {
+      } else if (dashboardOk === false || transactionsOk === false) {
         showToast('Failed to refresh dashboard data', 'error');
       }
     } finally {
@@ -419,7 +323,7 @@ export default function App() {
     setIsModalOpen(true);
   };
 
-  // Submit Add or Edit preserving active valid date filters
+  // Submit Add or Edit
   const handleSaveTransaction = async (formData) => {
     try {
       if (editingTransaction) {
@@ -471,7 +375,7 @@ export default function App() {
     }
   };
 
-  // Confirm delete preserving active valid date filters and valid page bounds
+  // Confirm delete
   const handleConfirmDelete = async () => {
     if (!deletingTransaction) return;
     setIsDeleting(true);
@@ -479,21 +383,8 @@ export default function App() {
       await deleteTransaction(deletingTransaction.id);
       showToast('Transaction deleted successfully', 'success');
       setDeletingTransaction(null);
-
-      const nextOffset = offset > 0 && transactions.length <= 1
-        ? Math.max(0, offset - limit)
-        : offset;
-      if (nextOffset !== offset) {
-        skipNextTxEffectRef.current = true;
-        setOffset(nextOffset);
-      }
-
       await Promise.all([
-        loadSummary({
-          startDate: appliedDateRange.startDate,
-          endDate: appliedDateRange.endDate,
-        }),
-        loadCategories(),
+        loadDashboardData(),
         loadTransactions({
           search: debouncedSearch,
           type: selectedType,
@@ -510,7 +401,7 @@ export default function App() {
     }
   };
 
-  // Reset all filters including date inputs and date validation error
+  // Reset filters
   const handleResetFilters = () => {
     setSearch('');
     setDebouncedSearch('');
@@ -679,12 +570,7 @@ export default function App() {
           )}
 
           {/* Metric KPI Summary Cards */}
-          <SummaryCards
-            summary={summary}
-            loading={loading}
-            startDate={appliedDateRange.startDate}
-            endDate={appliedDateRange.endDate}
-          />
+          <SummaryCards summary={summary} loading={loading} />
 
           {/* Analytics & Ledger Section */}
           <div className="dashboard-grid">
@@ -765,14 +651,6 @@ export default function App() {
                 hasMore={hasMore}
                 onPageChange={(nextOffset) => setOffset(nextOffset)}
                 loading={loading}
-                isFetching={isTxFetching}
-                total={totalTransactions}
-                limit={limit}
-                offset={offset}
-                loadedOffset={loadedOffset}
-                hasMore={hasMore}
-                onPrevPage={handlePrevPage}
-                onNextPage={handleNextPage}
                 onEdit={handleOpenEditModal}
                 onDelete={(tx) => setDeletingTransaction(tx)}
                 onOpenAddModal={handleOpenAddModal}

@@ -244,11 +244,6 @@ html, body {
   border-color: var(--text-subtle);
 }
 
-.btn-secondary:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
 .btn-danger {
   background-color: var(--expense-color);
   color: #ffffff;
