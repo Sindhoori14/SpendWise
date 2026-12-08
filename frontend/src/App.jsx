@@ -9,6 +9,7 @@ import TransactionModal from './components/TransactionModal';
 import DeleteModal from './components/DeleteModal';
 import BudgetModal from './components/BudgetModal';
 import ImportModal from './components/ImportModal';
+import RecurringModal from './components/RecurringModal';
 import Toast from './components/Toast';
 import {
   fetchSummary,
@@ -23,6 +24,11 @@ import {
   updateBudget,
   deleteBudget,
   downloadTransactionsExport,
+  fetchRecurring,
+  createRecurring,
+  updateRecurring,
+  deleteRecurring,
+  processRecurring,
 } from './api';
 import { formatCurrency } from './utils/formatters';
 import { AlertCircle, RefreshCw } from 'lucide-react';
@@ -43,6 +49,7 @@ export default function App() {
   const [transactions, setTransactions] = useState([]);
   const [categories, setCategories] = useState([]);
   const [budgets, setBudgets] = useState([]);
+  const [recurringRules, setRecurringRules] = useState([]);
   const [budgetMonthYear, setBudgetMonthYear] = useState(getCurrentMonthYear);
 
   // Filter states
@@ -62,6 +69,7 @@ export default function App() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isRecurringModalOpen, setIsRecurringModalOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState(null);
   const [deletingTransaction, setDeletingTransaction] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -94,11 +102,12 @@ export default function App() {
     const requestId = ++dashboardRequestIdRef.current;
 
     try {
-      const [sumData, catData, budgetData, trendData] = await Promise.all([
+      const [sumData, catData, budgetData, trendData, recData] = await Promise.all([
         fetchSummary({ signal: controller.signal }),
         fetchCategories({ signal: controller.signal }),
         fetchBudgets({ monthYear: budgetMonthYear, signal: controller.signal }),
         fetchTrends({ months: 6, signal: controller.signal }),
+        fetchRecurring({ signal: controller.signal }),
       ]);
       if (requestId !== dashboardRequestIdRef.current || controller.signal.aborted) {
         return null;
@@ -107,6 +116,7 @@ export default function App() {
       setCategories(catData);
       setBudgets(budgetData);
       setTrends(trendData);
+      setRecurringRules(recData);
       setDashboardError(null);
       return true;
     } catch (err) {
@@ -405,6 +415,68 @@ export default function App() {
     showToast(`Imported ${result.imported_count} transaction(s)`, 'success');
   };
 
+  // Recurring transactions handlers
+  const handleSaveRecurring = async (data, editingId = null) => {
+    try {
+      if (editingId) {
+        await updateRecurring(editingId, data);
+        showToast('Recurring rule updated', 'success');
+      } else {
+        await createRecurring(data);
+        showToast('Recurring rule created', 'success');
+      }
+      const updated = await fetchRecurring();
+      setRecurringRules(updated);
+    } catch (err) {
+      showToast(err.message || 'Failed to save recurring rule', 'error');
+      throw err;
+    }
+  };
+
+  const handleToggleRecurringActive = async (rule) => {
+    try {
+      await updateRecurring(rule.id, { is_active: !rule.is_active });
+      const updated = await fetchRecurring();
+      setRecurringRules(updated);
+      showToast(rule.is_active ? 'Recurring rule paused' : 'Recurring rule resumed', 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to update rule', 'error');
+    }
+  };
+
+  const handleDeleteRecurring = async (id) => {
+    try {
+      await deleteRecurring(id);
+      const updated = await fetchRecurring();
+      setRecurringRules(updated);
+      showToast('Recurring rule deleted', 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to delete rule', 'error');
+    }
+  };
+
+  const handleProcessRecurring = async () => {
+    try {
+      const res = await processRecurring();
+      await Promise.all([
+        loadDashboardData(),
+        loadTransactions({
+          search: debouncedSearch,
+          type: selectedType,
+          category: selectedCategory,
+        }),
+      ]);
+      showToast(
+        res.created_transactions > 0
+          ? `Processed ${res.created_transactions} due transaction(s)`
+          : 'No due recurring transactions right now',
+        'success'
+      );
+    } catch (err) {
+      showToast(err.message || 'Failed to process recurring rules', 'error');
+    }
+  };
+
   return (
     <div className="app-layout">
       {/* Toast Notification */}
@@ -414,6 +486,7 @@ export default function App() {
       <Header
         onOpenAddModal={handleOpenAddModal}
         onOpenImportModal={() => setIsImportModalOpen(true)}
+        onOpenRecurringModal={() => setIsRecurringModalOpen(true)}
         onExport={handleExport}
         onRefresh={handleRefresh}
         isRefreshing={isRefreshing}
@@ -496,6 +569,7 @@ export default function App() {
 
               <TransactionList
                 transactions={transactions}
+                recurringRules={recurringRules}
                 loading={loading}
                 onEdit={handleOpenEditModal}
                 onDelete={(tx) => setDeletingTransaction(tx)}
@@ -541,6 +615,18 @@ export default function App() {
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         onImportComplete={handleImportComplete}
+      />
+
+      {/* Recurring Transactions Modal */}
+      <RecurringModal
+        isOpen={isRecurringModalOpen}
+        onClose={() => setIsRecurringModalOpen(false)}
+        recurringRules={recurringRules}
+        categories={categories}
+        onSaveRecurring={handleSaveRecurring}
+        onToggleActive={handleToggleRecurringActive}
+        onDeleteRecurring={handleDeleteRecurring}
+        onProcessDue={handleProcessRecurring}
       />
 
       {/* Footer */}

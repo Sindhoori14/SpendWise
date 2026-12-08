@@ -1,13 +1,19 @@
-import { Edit2, Trash2, ArrowUpRight, ArrowDownRight, FileText, Inbox } from 'lucide-react';
+import { Edit2, Trash2, ArrowUpRight, ArrowDownRight, FileText, Inbox, Repeat } from 'lucide-react';
 import { formatCurrency, formatDate, getCategoryColor } from '../utils/formatters';
 
 export default function TransactionList({
   transactions,
+  recurringRules = [],
   loading,
   onEdit,
   onDelete,
   onOpenAddModal,
 }) {
+  const recurringKeys = new Set(
+    (recurringRules || []).map(
+      (r) => `${(r.title || '').trim().toLowerCase()}|${r.type}|${(r.category || '').trim().toLowerCase()}`
+    )
+  );
   if (loading && transactions.length === 0) {
     return (
       <div className="table-card">
@@ -63,6 +69,8 @@ export default function TransactionList({
             {transactions.map((tx, idx) => {
               const isIncome = tx.type === 'income';
               const categoryColor = getCategoryColor(tx.category, idx);
+              const txKey = `${(tx.title || '').trim().toLowerCase()}|${tx.type}|${(tx.category || '').trim().toLowerCase()}`;
+              const isRecurring = Boolean(tx.is_recurring) || recurringKeys.has(txKey);
 
               return (
                 <tr key={tx.id} className="transaction-row">
@@ -73,7 +81,15 @@ export default function TransactionList({
                         {isIncome ? <ArrowUpRight size={16} /> : <ArrowDownRight size={16} />}
                       </div>
                       <div className="tx-details">
-                        <span className="tx-title">{tx.title}</span>
+                        <span className="tx-title-row">
+                          <span className="tx-title">{tx.title}</span>
+                          {isRecurring && (
+                            <span className="recurring-badge" title="Recurring transaction">
+                              <Repeat size={11} />
+                              <span>Recurring</span>
+                            </span>
+                          )}
+                        </span>
                         {tx.description && (
                           <span className="tx-description" title={tx.description}>
                             <FileText size={12} className="inline-icon" />

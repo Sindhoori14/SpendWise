@@ -147,3 +147,42 @@ export async function importTransactionsCsv(file) {
   });
   return handleResponse(response);
 }
+
+export async function fetchRecurring({ signal } = {}) {
+  const url = `${API_BASE_URL}/recurring`;
+  const response = signal ? await fetch(url, { signal }) : await fetch(url);
+  return handleResponse(response);
+}
+
+export async function createRecurring(recurringData) {
+  const response = await fetch(`${API_BASE_URL}/recurring`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(recurringData),
+  });
+  return handleResponse(response);
+}
+
+export async function updateRecurring(id, recurringData) {
+  const response = await fetch(`${API_BASE_URL}/recurring/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(recurringData),
+  });
+  return handleResponse(response);
+}
+
+export async function deleteRecurring(id) {
+  const response = await fetch(`${API_BASE_URL}/recurring/${id}`, {
+    method: 'DELETE',
+  });
+  return handleResponse(response);
+}
+
+export async function processRecurring(asOfDate) {
+  const params = new URLSearchParams();
+  if (asOfDate) params.append('as_of_date', asOfDate);
+  const url = `${API_BASE_URL}/recurring/process${params.toString() ? `?${params.toString()}` : ''}`;
+  const response = await fetch(url, { method: 'POST' });
+  return handleResponse(response);
+}

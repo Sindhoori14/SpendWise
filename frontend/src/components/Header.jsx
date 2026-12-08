@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect } from 'react';
-import { Wallet, Plus, RefreshCw, Download, Upload, ChevronDown } from 'lucide-react';
+import { Wallet, Plus, RefreshCw, Download, Upload, ChevronDown, Repeat } from 'lucide-react';
 
 export default function Header({
   onOpenAddModal,
   onOpenImportModal,
+  onOpenRecurringModal,
   onExport,
   onRefresh,
   isRefreshing,
@@ -87,6 +88,16 @@ export default function Header({
           >
             <Upload size={16} />
             <span>Import</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            onClick={onOpenRecurringModal}
+            title="Manage recurring bills & subscriptions"
+          >
+            <Repeat size={16} />
+            <span>Recurring</span>
           </button>
 
           <button
