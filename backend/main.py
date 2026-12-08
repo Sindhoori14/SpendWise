@@ -148,6 +148,7 @@ async def lifespan(app: FastAPI):
             for item in seed_data:
                 db.add(item)
             db.commit()
+        crud.process_due_recurring_transactions(db)
     except Exception:
         db.rollback()
         raise

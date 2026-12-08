@@ -3,30 +3,39 @@ from sqlalchemy import or_, desc, func, case
 from sqlalchemy.exc import SQLAlchemyError
 from typing import Optional, List, Dict, Any, Tuple
 
+from datetime import date, timedelta
+import calendar
+
 try:
-    from backend.models import Transaction, Budget
+    from backend.models import Transaction, Budget, RecurringTransaction
     from backend.schemas import (
         TransactionCreate,
         TransactionUpdate,
         BudgetCreate,
         BudgetUpdate,
+        RecurringTransactionCreate,
+        RecurringTransactionUpdate,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
         validate_and_round_amount,
         validate_date_range,
+        validate_iso_date,
         validate_month_year,
     )
 except ImportError:
-    from models import Transaction, Budget
+    from models import Transaction, Budget, RecurringTransaction
     from schemas import (
         TransactionCreate,
         TransactionUpdate,
         BudgetCreate,
         BudgetUpdate,
+        RecurringTransactionCreate,
+        RecurringTransactionUpdate,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
         validate_and_round_amount,
         validate_date_range,
+        validate_iso_date,
         validate_month_year,
     )
 
@@ -659,4 +668,77 @@ def import_transactions_csv(db: Session, csv_text: str) -> Dict[str, Any]:
         "imported_count": len(valid_models),
         "skipped_count": len(errors),
         "errors": errors,
+    }
+
+
+def _advance_recurring_date(date_str: str, frequency: str) -> str:
+    """Advance an ISO YYYY-MM-DD date by one recurring interval."""
+    current = date.fromisoformat(date_str)
+    if frequency == "daily":
+        return (current + timedelta(days=1)).isoformat()
+    if frequency == "weekly":
+        return (current + timedelta(days=7)).isoformat()
+    if frequency == "monthly":
+        next_month = current.month + 1
+        next_year = current.year + (1 if next_month > 12 else 0)
+        if next_month > 12:
+            next_month = 1
+        last_day = calendar.monthrange(next_year, next_month)[1]
+        return date(next_year, next_month, min(current.day, last_day)).isoformat()
+    if frequency == "yearly":
+        next_year = current.year + 1
+        last_day = calendar.monthrange(next_year, current.month)[1]
+        return date(next_year, current.month, min(current.day, last_day)).isoformat()
+    raise ValueError(f"Unsupported recurring frequency: {frequency}")
+
+
+def process_due_recurring_transactions(
+    db: Session,
+    as_of_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Generate Transaction entries for active recurring rules due on or before as_of_date."""
+    target_date = (
+        validate_iso_date(as_of_date, "as_of_date")
+        if as_of_date is not None
+        else date.today().isoformat()
+    )
+
+    due_rules = (
+        db.query(RecurringTransaction)
+        .filter(
+            RecurringTransaction.is_active.is_(True),
+            RecurringTransaction.next_run_date <= target_date,
+        )
+        .order_by(RecurringTransaction.id.asc())
+        .all()
+    )
+
+    created_count = 0
+    processed_rules = 0
+
+    for rule in due_rules:
+        rule_runs = 0
+        while rule.next_run_date <= target_date and rule_runs < 366:
+            tx = Transaction(
+                title=rule.title,
+                amount=validate_and_round_amount(float(rule.amount)),
+                type=rule.type,
+                category=_canonicalize_budget_category(rule.category),
+                date=rule.next_run_date,
+                description=rule.description,
+            )
+            db.add(tx)
+            rule.next_run_date = _advance_recurring_date(rule.next_run_date, rule.frequency)
+            created_count += 1
+            rule_runs += 1
+        if rule_runs > 0:
+            processed_rules += 1
+
+    if created_count > 0:
+        _commit_with_rollback(db)
+
+    return {
+        "processed_rules": processed_rules,
+        "created_transactions": created_count,
+        "as_of_date": target_date,
     }
