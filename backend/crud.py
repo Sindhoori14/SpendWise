@@ -569,6 +569,45 @@ def delete_budget(db: Session, budget_id: int) -> bool:
     return True
 
 
+def copy_previous_month_budgets(db: Session, month_year: str) -> List[Dict[str, Any]]:
+    """Copy budget caps from the previous calendar month into month_year, skipping existing categories."""
+    target_month = validate_month_year(month_year)
+    year, month = map(int, target_month.split("-"))
+    prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
+    source_month = f"{prev_year:04d}-{prev_month:02d}"
+
+    prev_budgets = db.query(Budget).filter(Budget.month_year == source_month).all()
+    if not prev_budgets:
+        return []
+
+    existing_keys = {
+        row[0].strip().lower()
+        for row in db.query(Budget.category).filter(Budget.month_year == target_month).all()
+    }
+
+    created: List[Budget] = []
+    for src in prev_budgets:
+        key = src.category.strip().lower()
+        if key in existing_keys:
+            continue
+        new_budget = Budget(
+            category=_canonicalize_budget_category(src.category),
+            monthly_limit=validate_and_round_amount(float(src.monthly_limit)),
+            month_year=target_month,
+        )
+        db.add(new_budget)
+        created.append(new_budget)
+        existing_keys.add(key)
+
+    if created:
+        _commit_with_rollback(db)
+        for item in created:
+            db.refresh(item)
+
+    spent_map = _compute_spent_by_month_category(db, [target_month])
+    return [_format_budget_response(b, spent_map) for b in created]
+
+
 def get_monthly_trends(db: Session, months: int = 6) -> List[Dict[str, Any]]:
     """Aggregate monthly total income, total expenses, and net savings grouped by YYYY-MM."""
     if isinstance(months, bool) or not isinstance(months, int) or months < 1 or months > 60:

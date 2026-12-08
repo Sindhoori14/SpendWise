@@ -12,7 +12,7 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { PieChart as PieIcon, BarChart3, Inbox, Target, AlertTriangle } from 'lucide-react';
-import { formatCurrency, getCategoryColor } from '../utils/formatters';
+import { formatCurrency, formatPeriodLabel, getCategoryColor } from '../utils/formatters';
 
 // Custom Tooltip for Charts
 function CustomChartTooltip({ active, payload }) {
@@ -37,17 +37,24 @@ export default function CategoryChart({
   budgets = [],
   budgetMonthYear = '',
   onOpenBudgetModal,
+  startDate = '',
+  endDate = '',
 }) {
   const [chartType, setChartType] = useState('pie'); // 'pie' or 'bar'
 
   const hasData = categoryBreakdown && categoryBreakdown.length > 0 && totalExpenses > 0;
+  const periodLabel = formatPeriodLabel(startDate, endDate);
 
   return (
     <div className="chart-card">
       <div className="chart-card-header">
         <div>
           <h3 className="chart-title">Spending by Category</h3>
-          <p className="chart-subtitle">Breakdown of total expense distribution</p>
+          <p className="chart-subtitle">
+            {periodLabel
+              ? `Expense distribution (${periodLabel})`
+              : 'Breakdown of total expense distribution'}
+          </p>
         </div>
 
         <div className="chart-header-actions">

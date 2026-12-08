@@ -427,6 +427,16 @@ def create_budget(
         return crud.create_budget(db=db, budget=budget_in)
 
 
+@app.post("/api/budgets/copy-previous", response_model=List[BudgetResponse], tags=["Budgets"])
+def copy_previous_budgets(
+    month_year: str = Query(..., description="Target month (YYYY-MM) to copy previous month's budgets into"),
+    db: Session = Depends(get_db),
+):
+    """Copy budgets from the previous calendar month into the target month, skipping duplicates."""
+    with handle_db_errors("copying budgets"):
+        return crud.copy_previous_month_budgets(db=db, month_year=month_year)
+
+
 @app.put("/api/budgets/{budget_id}", response_model=BudgetResponse, tags=["Budgets"])
 def update_budget(
     budget_id: int,

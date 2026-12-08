@@ -11,6 +11,7 @@ export default function FilterBar({
   setStartDate,
   endDate,
   setEndDate,
+  dateRangeError = '',
   categories,
   onResetFilters,
 }) {
@@ -20,6 +21,8 @@ export default function FilterBar({
     selectedCategory !== 'all' ||
     Boolean(startDate) ||
     Boolean(endDate);
+  const hasDateError = Boolean(dateRangeError);
+  const errorId = hasDateError ? 'filter-date-range-error' : undefined;
 
   return (
     <div className="filter-toolbar">
@@ -88,29 +91,40 @@ export default function FilterBar({
         </div>
 
         {/* Date Range Inputs */}
-        <div className="date-range-group">
-          <div className="date-input-pill" title="From date">
-            <Calendar size={14} className="select-icon" />
-            <input
-              type="date"
-              className="date-filter-input"
-              value={startDate}
-              max={endDate || undefined}
-              onChange={(e) => setStartDate(e.target.value)}
-              aria-label="Start date"
-            />
+        <div className="date-range-wrapper">
+          <div className="date-range-group">
+            <div className={`date-input-pill${hasDateError ? ' invalid' : ''}`} title="From date">
+              <Calendar size={14} className="select-icon" />
+              <input
+                type="date"
+                className="date-filter-input"
+                value={startDate}
+                max={endDate || undefined}
+                onChange={(e) => setStartDate(e.target.value)}
+                aria-label="Start date"
+                aria-invalid={hasDateError}
+                aria-describedby={errorId}
+              />
+            </div>
+            <span className="date-range-sep">to</span>
+            <div className={`date-input-pill${hasDateError ? ' invalid' : ''}`} title="To date">
+              <input
+                type="date"
+                className="date-filter-input"
+                value={endDate}
+                min={startDate || undefined}
+                onChange={(e) => setEndDate(e.target.value)}
+                aria-label="End date"
+                aria-invalid={hasDateError}
+                aria-describedby={errorId}
+              />
+            </div>
           </div>
-          <span className="date-range-sep">to</span>
-          <div className="date-input-pill" title="To date">
-            <input
-              type="date"
-              className="date-filter-input"
-              value={endDate}
-              min={startDate || undefined}
-              onChange={(e) => setEndDate(e.target.value)}
-              aria-label="End date"
-            />
-          </div>
+          {hasDateError && (
+            <p id="filter-date-range-error" className="date-range-error" role="alert">
+              {dateRangeError}
+            </p>
+          )}
         </div>
 
         {/* Reset Filter Button */}
