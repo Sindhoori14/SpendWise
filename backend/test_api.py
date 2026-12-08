@@ -1585,6 +1585,127 @@ def test_budget_model_and_schemas():
         print("[PASS] Verified Budget SQLAlchemy model, constraints, and Pydantic schemas")
 
 
+def test_budget_crud_and_utilization():
+    with isolated_test_client() as (client, _):
+        # Create expenses in 2027-03 and 2027-02 plus an income in 2027-03
+        for payload in (
+            {
+                "title": "Weekly Groceries",
+                "amount": 4000.0,
+                "type": "expense",
+                "category": "Groceries",
+                "date": "2027-03-05",
+            },
+            {
+                "title": "Extra Groceries",
+                "amount": 1000.0,
+                "type": "expense",
+                "category": "groceries",
+                "date": "2027-03-12",
+            },
+            {
+                "title": "Previous Month Groceries",
+                "amount": 2500.0,
+                "type": "expense",
+                "category": "Groceries",
+                "date": "2027-02-20",
+            },
+            {
+                "title": "Grocery Cashback",
+                "amount": 500.0,
+                "type": "income",
+                "category": "Groceries",
+                "date": "2027-03-15",
+            },
+        ):
+            r = client.post("/api/transactions", json=payload)
+            assert r.status_code == 201
+
+        # Create budget for Groceries in 2027-03
+        res_create = client.post(
+            "/api/budgets",
+            json={
+                "category": "groceries",
+                "monthly_limit": 6000.0,
+                "month_year": "2027-03",
+            },
+        )
+        assert res_create.status_code == 201, res_create.text
+        created = res_create.json()
+        assert created["category"] == "Groceries"
+        assert created["monthly_limit"] == 6000.0
+        assert created["month_year"] == "2027-03"
+        assert created["spent"] == 5000.0
+        assert created["remaining"] == 1000.0
+        assert created["utilization_percentage"] == 83.3
+        budget_id = created["id"]
+
+        # Duplicate (category, month_year) rejected with 422
+        res_dup = client.post(
+            "/api/budgets",
+            json={
+                "category": "Groceries",
+                "monthly_limit": 7000.0,
+                "month_year": "2027-03",
+            },
+        )
+        assert res_dup.status_code == 422
+
+        # Create second budget in 2027-02
+        res_sep = client.post(
+            "/api/budgets",
+            json={
+                "category": "Groceries",
+                "monthly_limit": 2000.0,
+                "month_year": "2027-02",
+            },
+        )
+        assert res_sep.status_code == 201
+        sep_data = res_sep.json()
+        assert sep_data["spent"] == 2500.0
+        assert sep_data["remaining"] == -500.0
+        assert sep_data["utilization_percentage"] == 125.0
+
+        # List all & filter by month_year
+        res_all = client.get("/api/budgets")
+        assert res_all.status_code == 200
+        assert len(res_all.json()) == 2
+
+        res_filtered = client.get("/api/budgets", params={"month_year": "2027-03"})
+        assert res_filtered.status_code == 200
+        assert len(res_filtered.json()) == 1
+        assert res_filtered.json()[0]["id"] == budget_id
+
+        # Invalid month_year filter returns 422
+        _assert_valid_422_json(
+            client.get("/api/budgets", params={"month_year": "2026-13"}),
+            "invalid month_year",
+        )
+
+        # Update budget limit and check recalculated utilization
+        res_upd = client.put(
+            f"/api/budgets/{budget_id}",
+            json={"monthly_limit": 10000.0},
+        )
+        assert res_upd.status_code == 200
+        upd = res_upd.json()
+        assert upd["monthly_limit"] == 10000.0
+        assert upd["spent"] == 5000.0
+        assert upd["remaining"] == 5000.0
+        assert upd["utilization_percentage"] == 50.0
+
+        # 404 on non-existent budget update/delete
+        assert client.put("/api/budgets/999999", json={"monthly_limit": 5000.0}).status_code == 404
+        assert client.delete("/api/budgets/999999").status_code == 404
+
+        # Delete budget
+        res_del = client.delete(f"/api/budgets/{budget_id}")
+        assert res_del.status_code == 200
+        assert len(client.get("/api/budgets", params={"month_year": "2027-03"}).json()) == 0
+
+        print("[PASS] Verified Budget CRUD endpoints and monthly utilization calculation")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1605,4 +1726,5 @@ if __name__ == "__main__":
     test_paginated_transactions_traversal_ordering_and_sql_efficiency()
     test_sql_level_category_deduplication_and_efficiency()
     test_budget_model_and_schemas()
+    test_budget_crud_and_utilization()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
