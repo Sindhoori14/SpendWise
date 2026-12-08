@@ -9,7 +9,7 @@ import DeleteModal from './components/DeleteModal';
 import Toast from './components/Toast';
 import {
   fetchSummary,
-  fetchTransactions,
+  fetchPaginatedTransactions,
   fetchCategories,
   createTransaction,
   updateTransaction,
@@ -18,6 +18,7 @@ import {
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
 const SEARCH_DEBOUNCE_MS = 250;
+const DEFAULT_PAGE_LIMIT = 50;
 
 export default function App() {
   const [summary, setSummary] = useState(null);
@@ -30,9 +31,17 @@ export default function App() {
   const [selectedType, setSelectedType] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
 
+  // Pagination states
+  const [limit] = useState(DEFAULT_PAGE_LIMIT);
+  const [offset, setOffset] = useState(0);
+  const [loadedOffset, setLoadedOffset] = useState(0);
+  const [totalTransactions, setTotalTransactions] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+
   // UI state
   const [initialDashboardLoading, setInitialDashboardLoading] = useState(true);
   const [initialTxLoading, setInitialTxLoading] = useState(true);
+  const [isTxFetching, setIsTxFetching] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [dashboardError, setDashboardError] = useState(null);
   const [transactionsError, setTransactionsError] = useState(null);
@@ -105,14 +114,22 @@ export default function App() {
     }
   }, []);
 
-  // Load transactions based on provided filters
-  const loadTransactions = useCallback(async ({ search: query, type, category, signal: externalSignal }) => {
+  // Load paginated transactions based on provided filters and page bounds
+  const loadTransactions = useCallback(async ({
+    search: query,
+    type,
+    category,
+    limit: pageLimit = DEFAULT_PAGE_LIMIT,
+    offset: pageOffset = 0,
+    signal: externalSignal,
+  }) => {
     if (txAbortRef.current) {
       txAbortRef.current.abort();
     }
     const controller = new AbortController();
     txAbortRef.current = controller;
     const requestId = ++txRequestIdRef.current;
+    setIsTxFetching(true);
 
     const onExternalAbort = () => controller.abort();
     if (externalSignal) {
@@ -124,16 +141,49 @@ export default function App() {
     }
 
     try {
-      const data = await fetchTransactions({
+      let currentOffset = pageOffset;
+      let data = await fetchPaginatedTransactions({
         search: query,
         type,
         category,
+        limit: pageLimit,
+        offset: currentOffset,
         signal: controller.signal,
       });
       if (requestId !== txRequestIdRef.current || controller.signal.aborted) {
         return null;
       }
-      setTransactions(data);
+
+      if (data.items.length === 0 && data.total > 0 && currentOffset > 0) {
+        const previousValidOffset = Math.max(
+          0,
+          Math.min(
+            currentOffset - pageLimit,
+            Math.floor((data.total - 1) / pageLimit) * pageLimit
+          )
+        );
+        if (previousValidOffset !== currentOffset) {
+          currentOffset = previousValidOffset;
+          skipNextTxEffectRef.current = true;
+          setOffset(previousValidOffset);
+          data = await fetchPaginatedTransactions({
+            search: query,
+            type,
+            category,
+            limit: pageLimit,
+            offset: currentOffset,
+            signal: controller.signal,
+          });
+          if (requestId !== txRequestIdRef.current || controller.signal.aborted) {
+            return null;
+          }
+        }
+      }
+
+      setTransactions(data.items);
+      setLoadedOffset(typeof data.offset === 'number' ? data.offset : currentOffset);
+      setTotalTransactions(data.total);
+      setHasMore(Boolean(data.has_more));
       setTransactionsError(null);
       return true;
     } catch (err) {
@@ -158,15 +208,17 @@ export default function App() {
       }
       if (!controller.signal.aborted && requestId === txRequestIdRef.current) {
         setInitialTxLoading(false);
+        setIsTxFetching(false);
       }
     }
   }, []);
 
-  // Debounce search input before triggering transaction queries
+  // Debounce search input before triggering transaction queries and resetting pagination
   useEffect(() => {
     if (search === debouncedSearch) return undefined;
     const timer = setTimeout(() => {
       setDebouncedSearch(search);
+      setOffset(0);
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search, debouncedSearch]);
@@ -185,7 +237,7 @@ export default function App() {
     txAbortRef.current?.abort();
   }, []);
 
-  // Load transactions on mount and whenever active filters change
+  // Load transactions on mount and whenever active filters or page change
   useEffect(() => {
     if (skipNextTxEffectRef.current) {
       skipNextTxEffectRef.current = false;
@@ -196,20 +248,51 @@ export default function App() {
       search: debouncedSearch,
       type: selectedType,
       category: selectedCategory,
+      limit,
+      offset,
       signal: effectController.signal,
     });
     return () => {
       effectController.abort();
     };
-  }, [debouncedSearch, selectedType, selectedCategory, loadTransactions]);
+  }, [debouncedSearch, selectedType, selectedCategory, limit, offset, loadTransactions]);
+
+  const handleTypeFilterChange = (nextType) => {
+    if (nextType === selectedType) return;
+    setSelectedType(nextType);
+    setOffset(0);
+  };
+
+  const handleCategoryFilterChange = (nextCategory) => {
+    if (nextCategory === selectedCategory) return;
+    setSelectedCategory(nextCategory);
+    setOffset(0);
+  };
+
+  const handleNextPage = useCallback(() => {
+    if (hasMore && !isTxFetching) {
+      setOffset((prev) => prev + limit);
+    }
+  }, [hasMore, isTxFetching, limit]);
+
+  const handlePrevPage = useCallback(() => {
+    if (offset > 0 && !isTxFetching) {
+      setOffset((prev) => Math.max(0, prev - limit));
+    }
+  }, [offset, isTxFetching, limit]);
 
   // Refresh handler
   const handleRefresh = async () => {
     const refreshId = ++refreshIdRef.current;
     setIsRefreshing(true);
-    if (search !== debouncedSearch) {
+    const hasPendingSearch = search !== debouncedSearch;
+    const effectiveOffset = hasPendingSearch ? 0 : offset;
+    if (hasPendingSearch) {
       skipNextTxEffectRef.current = true;
       setDebouncedSearch(search);
+      if (offset !== 0) {
+        setOffset(0);
+      }
     }
     try {
       const [dashboardOk, transactionsOk] = await Promise.all([
@@ -218,6 +301,8 @@ export default function App() {
           search,
           type: selectedType,
           category: selectedCategory,
+          limit,
+          offset: effectiveOffset,
         }),
       ]);
       if (dashboardOk === true && transactionsOk === true) {
@@ -261,6 +346,8 @@ export default function App() {
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
+          limit,
+          offset,
         }),
       ]);
     } catch (err) {
@@ -277,12 +364,23 @@ export default function App() {
       await deleteTransaction(deletingTransaction.id);
       showToast('Transaction deleted successfully', 'success');
       setDeletingTransaction(null);
+
+      const nextOffset = offset > 0 && transactions.length <= 1
+        ? Math.max(0, offset - limit)
+        : offset;
+      if (nextOffset !== offset) {
+        skipNextTxEffectRef.current = true;
+        setOffset(nextOffset);
+      }
+
       await Promise.all([
         loadDashboardData(),
         loadTransactions({
           search: debouncedSearch,
           type: selectedType,
           category: selectedCategory,
+          limit,
+          offset: nextOffset,
         }),
       ]);
     } catch (err) {
@@ -298,6 +396,7 @@ export default function App() {
     setDebouncedSearch('');
     setSelectedType('all');
     setSelectedCategory('all');
+    setOffset(0);
   };
 
   return (
@@ -352,9 +451,9 @@ export default function App() {
                 search={search}
                 setSearch={setSearch}
                 selectedType={selectedType}
-                setSelectedType={setSelectedType}
+                setSelectedType={handleTypeFilterChange}
                 selectedCategory={selectedCategory}
-                setSelectedCategory={setSelectedCategory}
+                setSelectedCategory={handleCategoryFilterChange}
                 categories={categories}
                 onResetFilters={handleResetFilters}
               />
@@ -362,6 +461,14 @@ export default function App() {
               <TransactionList
                 transactions={transactions}
                 loading={loading}
+                isFetching={isTxFetching}
+                total={totalTransactions}
+                limit={limit}
+                offset={offset}
+                loadedOffset={loadedOffset}
+                hasMore={hasMore}
+                onPrevPage={handlePrevPage}
+                onNextPage={handleNextPage}
                 onEdit={handleOpenEditModal}
                 onDelete={(tx) => setDeletingTransaction(tx)}
                 onOpenAddModal={handleOpenAddModal}
