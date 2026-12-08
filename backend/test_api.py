@@ -2092,6 +2092,30 @@ def test_recurring_api_endpoints():
         print("[PASS] Verified /api/recurring CRUD and /api/recurring/process endpoints")
 
 
+def test_budget_utilization_edge_cases():
+    with isolated_test_client() as (client, _):
+        # Zero-expense month -> 0.0% utilization, full remaining
+        r0 = client.post("/api/budgets", json={
+            "category": "Pet Care", "monthly_limit": 2000.0, "month_year": "2028-04"
+        })
+        assert r0.status_code == 201
+        assert r0.json()["spent"] == 0.0
+        assert r0.json()["remaining"] == 2000.0
+        assert r0.json()["utilization_percentage"] == 0.0
+
+        # Case-insensitive custom category expense matching -> exact 80.0%
+        assert client.post("/api/transactions", json={
+            "title": "Vet Visit", "amount": 1600.0, "type": "expense",
+            "category": "pet care", "date": "2028-04-10"
+        }).status_code == 201
+
+        res = client.get("/api/budgets", params={"month_year": "2028-04"}).json()
+        assert res[0]["spent"] == 1600.0
+        assert res[0]["remaining"] == 400.0
+        assert res[0]["utilization_percentage"] == 80.0
+        print("[PASS] Verified budget zero-expense and case-insensitive 80% boundary edge cases")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2121,4 +2145,5 @@ if __name__ == "__main__":
     test_recurring_model_and_schemas()
     test_recurring_scheduler()
     test_recurring_api_endpoints()
+    test_budget_utilization_edge_cases()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
