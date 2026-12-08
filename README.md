@@ -53,6 +53,7 @@ SpendWise/
 │   ├── models.py            # Transaction & Budget SQLAlchemy database models
 │   ├── schemas.py           # Pydantic validation schemas
 │   ├── crud.py              # Querying, filtering, and aggregation logic
+│   ├── exporter.py          # CSV and JSON transaction export serializer
 │   ├── main.py              # FastAPI application, CORS, and API endpoints
 │   └── test_api.py          # Integration and CRUD test suite
 └── frontend/
