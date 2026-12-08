@@ -742,3 +742,66 @@ def process_due_recurring_transactions(
         "created_transactions": created_count,
         "as_of_date": target_date,
     }
+
+
+def get_recurring_transactions(db: Session) -> List[RecurringTransaction]:
+    return (
+        db.query(RecurringTransaction)
+        .order_by(RecurringTransaction.is_active.desc(), RecurringTransaction.next_run_date.asc(), RecurringTransaction.id.desc())
+        .all()
+    )
+
+
+def get_recurring_transaction(db: Session, recurring_id: int) -> Optional[RecurringTransaction]:
+    return db.query(RecurringTransaction).filter(RecurringTransaction.id == recurring_id).first()
+
+
+def create_recurring_transaction(
+    db: Session,
+    recurring: RecurringTransactionCreate,
+) -> RecurringTransaction:
+    data = recurring.model_dump()
+    data["category"] = _canonicalize_budget_category(data["category"])
+    data["amount"] = validate_and_round_amount(float(data["amount"]))
+
+    db_obj = RecurringTransaction(**data)
+    db.add(db_obj)
+    _commit_with_rollback(db)
+    db.refresh(db_obj)
+    return db_obj
+
+
+def update_recurring_transaction(
+    db: Session,
+    recurring_id: int,
+    recurring_update: RecurringTransactionUpdate,
+) -> Optional[RecurringTransaction]:
+    db_obj = get_recurring_transaction(db, recurring_id)
+    if not db_obj:
+        return None
+
+    update_data = recurring_update.model_dump(exclude_unset=True)
+    if "category" in update_data and update_data["category"] is not None:
+        update_data["category"] = _canonicalize_budget_category(update_data["category"])
+    if "amount" in update_data and update_data["amount"] is not None:
+        update_data["amount"] = validate_and_round_amount(float(update_data["amount"]))
+
+    non_nullable = {"title", "amount", "type", "category", "frequency", "next_run_date", "is_active"}
+    for field, value in update_data.items():
+        if field in non_nullable and value is None:
+            continue
+        setattr(db_obj, field, value)
+
+    _commit_with_rollback(db)
+    db.refresh(db_obj)
+    return db_obj
+
+
+def delete_recurring_transaction(db: Session, recurring_id: int) -> bool:
+    db_obj = get_recurring_transaction(db, recurring_id)
+    if not db_obj:
+        return False
+
+    db.delete(db_obj)
+    _commit_with_rollback(db)
+    return True

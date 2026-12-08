@@ -471,3 +471,9 @@ class RecurringTransactionResponse(RecurringTransactionBase):
     created_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class RecurringProcessResponse(BaseModel):
+    processed_rules: int
+    created_transactions: int
+    as_of_date: str

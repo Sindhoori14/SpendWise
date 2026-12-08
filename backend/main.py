@@ -53,6 +53,10 @@ try:
         BudgetResponse,
         MonthlyTrendItem,
         ImportResponse,
+        RecurringTransactionCreate,
+        RecurringTransactionUpdate,
+        RecurringTransactionResponse,
+        RecurringProcessResponse,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
@@ -71,6 +75,10 @@ except ImportError:
         BudgetResponse,
         MonthlyTrendItem,
         ImportResponse,
+        RecurringTransactionCreate,
+        RecurringTransactionUpdate,
+        RecurringTransactionResponse,
+        RecurringProcessResponse,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
     )
@@ -450,3 +458,72 @@ def delete_budget(
             detail=f"Budget with ID {budget_id} not found",
         )
     return {"message": "Budget deleted successfully", "id": budget_id}
+
+
+@app.get("/api/recurring", response_model=List[RecurringTransactionResponse], tags=["Recurring"])
+def list_recurring_transactions(db: Session = Depends(get_db)):
+    """List all recurring transaction rules."""
+    with handle_db_errors("listing recurring transactions"):
+        return crud.get_recurring_transactions(db=db)
+
+
+@app.post(
+    "/api/recurring",
+    response_model=RecurringTransactionResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Recurring"],
+)
+def create_recurring_transaction(
+    recurring_in: RecurringTransactionCreate,
+    db: Session = Depends(get_db),
+):
+    """Create a new recurring transaction or subscription rule."""
+    with handle_db_errors("creating recurring transaction"):
+        return crud.create_recurring_transaction(db=db, recurring=recurring_in)
+
+
+@app.post("/api/recurring/process", response_model=RecurringProcessResponse, tags=["Recurring"])
+def process_recurring_transactions(
+    as_of_date: Optional[str] = Query(None, description="Process rules due on or before YYYY-MM-DD"),
+    db: Session = Depends(get_db),
+):
+    """Manually trigger processing of due recurring transactions."""
+    with handle_db_errors("processing recurring transactions"):
+        return crud.process_due_recurring_transactions(db=db, as_of_date=as_of_date)
+
+
+@app.put("/api/recurring/{recurring_id}", response_model=RecurringTransactionResponse, tags=["Recurring"])
+def update_recurring_transaction(
+    recurring_id: int,
+    recurring_in: RecurringTransactionUpdate,
+    db: Session = Depends(get_db),
+):
+    """Update an existing recurring transaction rule."""
+    with handle_db_errors("updating recurring transaction"):
+        updated = crud.update_recurring_transaction(
+            db=db,
+            recurring_id=recurring_id,
+            recurring_update=recurring_in,
+        )
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Recurring transaction with ID {recurring_id} not found",
+        )
+    return updated
+
+
+@app.delete("/api/recurring/{recurring_id}", status_code=status.HTTP_200_OK, tags=["Recurring"])
+def delete_recurring_transaction(
+    recurring_id: int,
+    db: Session = Depends(get_db),
+):
+    """Delete a recurring transaction rule by ID."""
+    with handle_db_errors("deleting recurring transaction"):
+        success = crud.delete_recurring_transaction(db=db, recurring_id=recurring_id)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Recurring transaction with ID {recurring_id} not found",
+        )
+    return {"message": "Recurring transaction deleted successfully", "id": recurring_id}
