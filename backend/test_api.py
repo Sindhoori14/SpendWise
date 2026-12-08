@@ -2092,28 +2092,33 @@ def test_recurring_api_endpoints():
         print("[PASS] Verified /api/recurring CRUD and /api/recurring/process endpoints")
 
 
-def test_budget_utilization_edge_cases():
+def test_import_bom_whitespace_and_encoding_edge_cases():
     with isolated_test_client() as (client, _):
-        # Zero-expense month -> 0.0% utilization, full remaining
-        r0 = client.post("/api/budgets", json={
-            "category": "Pet Care", "monthly_limit": 2000.0, "month_year": "2028-04"
-        })
-        assert r0.status_code == 201
-        assert r0.json()["spent"] == 0.0
-        assert r0.json()["remaining"] == 2000.0
-        assert r0.json()["utilization_percentage"] == 0.0
+        # UTF-8 BOM + mixed-case headers + whitespace padding
+        bom_csv = (
+            "\ufeff Title , AMOUNT , Type , Category , Date , Description \n"
+            "  Metro Pass , 800.00 , EXPENSE , transportation , 2028-02-01 ,   Monthly pass  \n"
+        )
+        res_bom = client.post(
+            "/api/transactions/import",
+            files={"file": ("bom.csv", bom_csv.encode("utf-8"), "text/csv")},
+        )
+        assert res_bom.status_code == 200, res_bom.text
+        assert res_bom.json()["imported_count"] == 1
+        assert res_bom.json()["skipped_count"] == 0
 
-        # Case-insensitive custom category expense matching -> exact 80.0%
-        assert client.post("/api/transactions", json={
-            "title": "Vet Visit", "amount": 1600.0, "type": "expense",
-            "category": "pet care", "date": "2028-04-10"
-        }).status_code == 201
+        txs = client.get("/api/transactions", params={"search": "Metro Pass"}).json()
+        assert len(txs) == 1
+        assert txs[0]["category"] == "Transportation"
+        assert txs[0]["description"] == "Monthly pass"
 
-        res = client.get("/api/budgets", params={"month_year": "2028-04"}).json()
-        assert res[0]["spent"] == 1600.0
-        assert res[0]["remaining"] == 400.0
-        assert res[0]["utilization_percentage"] == 80.0
-        print("[PASS] Verified budget zero-expense and case-insensitive 80% boundary edge cases")
+        # Invalid UTF-8 bytes rejected with 422
+        res_bin = client.post(
+            "/api/transactions/import",
+            files={"file": ("bad.csv", b"\xff\xfe\x00\x00", "text/csv")},
+        )
+        _assert_valid_422_json(res_bin, "non-utf8 csv upload")
+        print("[PASS] Verified CSV import UTF-8 BOM, header normalization, and binary rejection")
 
 
 if __name__ == "__main__":
@@ -2145,5 +2150,5 @@ if __name__ == "__main__":
     test_recurring_model_and_schemas()
     test_recurring_scheduler()
     test_recurring_api_endpoints()
-    test_budget_utilization_edge_cases()
+    test_import_bom_whitespace_and_encoding_edge_cases()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
