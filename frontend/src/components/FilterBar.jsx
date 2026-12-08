@@ -1,4 +1,4 @@
-import { Search, X, Filter, RotateCcw } from 'lucide-react';
+import { Search, X, Filter, RotateCcw, Calendar } from 'lucide-react';
 
 export default function FilterBar({
   search,
@@ -7,10 +7,19 @@ export default function FilterBar({
   setSelectedType,
   selectedCategory,
   setSelectedCategory,
+  startDate,
+  setStartDate,
+  endDate,
+  setEndDate,
   categories,
   onResetFilters,
 }) {
-  const isFiltered = search.trim() !== '' || selectedType !== 'all' || selectedCategory !== 'all';
+  const isFiltered =
+    search.trim() !== '' ||
+    selectedType !== 'all' ||
+    selectedCategory !== 'all' ||
+    Boolean(startDate) ||
+    Boolean(endDate);
 
   return (
     <div className="filter-toolbar">
@@ -76,6 +85,32 @@ export default function FilterBar({
               </option>
             ))}
           </select>
+        </div>
+
+        {/* Date Range Inputs */}
+        <div className="date-range-group">
+          <div className="date-input-pill" title="From date">
+            <Calendar size={14} className="select-icon" />
+            <input
+              type="date"
+              className="date-filter-input"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(e) => setStartDate(e.target.value)}
+              aria-label="Start date"
+            />
+          </div>
+          <span className="date-range-sep">to</span>
+          <div className="date-input-pill" title="To date">
+            <input
+              type="date"
+              className="date-filter-input"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+              aria-label="End date"
+            />
+          </div>
         </div>
 
         {/* Reset Filter Button */}
