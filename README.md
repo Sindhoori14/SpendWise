@@ -74,6 +74,7 @@ SpendWise/
         │   ├── TransactionList.jsx  # Recent transactions table with Edit/Delete
         │   ├── TransactionModal.jsx # Add / Edit transaction dialog
         │   ├── BudgetModal.jsx      # Monthly category budget caps modal
+        │   ├── ImportModal.jsx      # CSV transaction import modal with row errors
         │   ├── DeleteModal.jsx      # Confirmation dialog for safe deletion
         │   └── Toast.jsx            # Toast alerts for success and error messages
         └── utils/
