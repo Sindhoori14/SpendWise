@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Text, DateTime, CheckConstraint
+from sqlalchemy import Column, Integer, String, Float, Text, DateTime, CheckConstraint, UniqueConstraint
 from datetime import datetime, timezone
 
 try:
@@ -31,4 +31,23 @@ class Transaction(Base):
     category = Column(String(50), nullable=False, index=True)
     date = Column(String(10), nullable=False, index=True)  # YYYY-MM-DD
     description = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=get_current_time)
+
+
+class Budget(Base):
+    __tablename__ = "budgets"
+    __table_args__ = (
+        UniqueConstraint("category", "month_year", name="uq_budgets_category_month_year"),
+        CheckConstraint("monthly_limit > 0", name="ck_budgets_monthly_limit_positive"),
+        CheckConstraint(
+            f"monthly_limit <= {int(MAX_TRANSACTION_AMOUNT)}",
+            name="ck_budgets_monthly_limit_max",
+        ),
+        CheckConstraint("length(month_year) = 7", name="ck_budgets_month_year_length"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    category = Column(String(50), nullable=False, index=True)
+    monthly_limit = Column(Float, nullable=False)
+    month_year = Column(String(7), nullable=False, index=True)  # YYYY-MM
     created_at = Column(DateTime(timezone=True), default=get_current_time)

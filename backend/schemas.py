@@ -10,6 +10,7 @@ MAX_TRANSACTION_AMOUNT = 1_000_000_000_000.0
 DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 500
 DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+MONTH_YEAR_REGEX = re.compile(r"^\d{4}-\d{2}$")
 
 
 def validate_and_round_amount(value: float) -> float:
@@ -53,6 +54,17 @@ def validate_date_range(
     if clean_start is not None and clean_end is not None and clean_start > clean_end:
         raise ValueError("start_date cannot be later than end_date")
     return clean_start, clean_end
+
+
+def validate_month_year(value: str, field_name: str = "month_year") -> str:
+    """Validate strict YYYY-MM format and actual calendar month."""
+    if not isinstance(value, str) or not MONTH_YEAR_REGEX.match(value):
+        raise ValueError(f"{field_name} must be formatted as YYYY-MM")
+    try:
+        datetime.strptime(value, "%Y-%m")
+    except ValueError:
+        raise ValueError(f"Invalid calendar month for {field_name}")
+    return value
 
 
 class TransactionBase(BaseModel):
@@ -216,3 +228,100 @@ class PaginatedTransactionsResponse(BaseModel):
     limit: int
     offset: int
     has_more: bool
+
+
+class BudgetBase(BaseModel):
+    category: str = Field(..., min_length=1, max_length=50, description="Category name")
+    monthly_limit: float = Field(
+        ...,
+        ge=MIN_TRANSACTION_AMOUNT,
+        le=MAX_TRANSACTION_AMOUNT,
+        allow_inf_nan=False,
+        description="Monthly limit must be between 0.01 and 1,000,000,000,000.00",
+    )
+    month_year: str = Field(..., description="Target month in YYYY-MM format")
+
+    @field_validator("monthly_limit", mode="before")
+    @classmethod
+    def reject_bool_monthly_limit(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("Amount must be a valid number")
+        return v
+
+    @field_validator("monthly_limit")
+    @classmethod
+    def validate_monthly_limit(cls, v: float) -> float:
+        return validate_and_round_amount(v)
+
+    @field_validator("category")
+    @classmethod
+    def validate_category(cls, v: str) -> str:
+        clean = v.strip()
+        if not clean:
+            raise ValueError("Category cannot be empty or only whitespace")
+        return clean
+
+    @field_validator("month_year")
+    @classmethod
+    def validate_month_year_field(cls, v: str) -> str:
+        return validate_month_year(v)
+
+
+class BudgetCreate(BudgetBase):
+    pass
+
+
+class BudgetUpdate(BaseModel):
+    category: Optional[str] = Field(None, min_length=1, max_length=50)
+    monthly_limit: Optional[float] = Field(
+        None,
+        ge=MIN_TRANSACTION_AMOUNT,
+        le=MAX_TRANSACTION_AMOUNT,
+        allow_inf_nan=False,
+    )
+    month_year: Optional[str] = None
+
+    @field_validator("monthly_limit", mode="before")
+    @classmethod
+    def reject_bool_monthly_limit(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("Amount must be a valid number")
+        return v
+
+    @field_validator("category", "monthly_limit", "month_year", mode="before")
+    @classmethod
+    def prevent_null_on_required_fields(cls, v, info):
+        if v is None:
+            raise ValueError(f"'{info.field_name}' cannot be null. To leave unchanged, omit this field.")
+        return v
+
+    @field_validator("monthly_limit")
+    @classmethod
+    def validate_monthly_limit(cls, v: Optional[float]) -> Optional[float]:
+        if v is not None:
+            return validate_and_round_amount(v)
+        return v
+
+    @field_validator("category")
+    @classmethod
+    def validate_category(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            clean = v.strip()
+            if not clean:
+                raise ValueError("Category cannot be empty")
+            return clean
+        return v
+
+    @field_validator("month_year")
+    @classmethod
+    def validate_month_year_field(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            return validate_month_year(v)
+        return v
+
+
+class BudgetResponse(BudgetBase):
+    id: int
+    created_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
