@@ -2092,6 +2092,35 @@ def test_recurring_api_endpoints():
         print("[PASS] Verified /api/recurring CRUD and /api/recurring/process endpoints")
 
 
+def test_import_bom_whitespace_and_encoding_edge_cases():
+    with isolated_test_client() as (client, _):
+        # UTF-8 BOM + mixed-case headers + whitespace padding
+        bom_csv = (
+            "\ufeff Title , AMOUNT , Type , Category , Date , Description \n"
+            "  Metro Pass , 800.00 , EXPENSE , transportation , 2028-02-01 ,   Monthly pass  \n"
+        )
+        res_bom = client.post(
+            "/api/transactions/import",
+            files={"file": ("bom.csv", bom_csv.encode("utf-8"), "text/csv")},
+        )
+        assert res_bom.status_code == 200, res_bom.text
+        assert res_bom.json()["imported_count"] == 1
+        assert res_bom.json()["skipped_count"] == 0
+
+        txs = client.get("/api/transactions", params={"search": "Metro Pass"}).json()
+        assert len(txs) == 1
+        assert txs[0]["category"] == "Transportation"
+        assert txs[0]["description"] == "Monthly pass"
+
+        # Invalid UTF-8 bytes rejected with 422
+        res_bin = client.post(
+            "/api/transactions/import",
+            files={"file": ("bad.csv", b"\xff\xfe\x00\x00", "text/csv")},
+        )
+        _assert_valid_422_json(res_bin, "non-utf8 csv upload")
+        print("[PASS] Verified CSV import UTF-8 BOM, header normalization, and binary rejection")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2121,4 +2150,5 @@ if __name__ == "__main__":
     test_recurring_model_and_schemas()
     test_recurring_scheduler()
     test_recurring_api_endpoints()
+    test_import_bom_whitespace_and_encoding_edge_cases()
     print("\nALL BACKEND API TESTS PASSED SUCCESSFULLY!")
