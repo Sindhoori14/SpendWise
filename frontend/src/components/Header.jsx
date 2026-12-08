@@ -1,6 +1,31 @@
-import { Wallet, Plus, RefreshCw } from 'lucide-react';
+import { useState, useRef, useEffect } from 'react';
+import { Wallet, Plus, RefreshCw, Download, Upload, ChevronDown } from 'lucide-react';
 
-export default function Header({ onOpenAddModal, onRefresh, isRefreshing }) {
+export default function Header({
+  onOpenAddModal,
+  onOpenImportModal,
+  onExport,
+  onRefresh,
+  isRefreshing,
+}) {
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const dropdownRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleSelectExport = (format) => {
+    setExportMenuOpen(false);
+    if (onExport) onExport(format);
+  };
+
   return (
     <header className="app-header">
       <div className="header-container">
@@ -19,6 +44,50 @@ export default function Header({ onOpenAddModal, onRefresh, isRefreshing }) {
             <span className="currency-dot"></span>
             <span className="currency-label">Currency: Indian Rupee (₹)</span>
           </div>
+
+          <div className="export-dropdown-wrapper" ref={dropdownRef}>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => setExportMenuOpen((prev) => !prev)}
+              title="Export transactions"
+            >
+              <Download size={16} />
+              <span>Export</span>
+              <ChevronDown size={14} />
+            </button>
+
+            {exportMenuOpen && (
+              <div className="export-dropdown-menu" role="menu">
+                <button
+                  type="button"
+                  className="export-dropdown-item"
+                  onClick={() => handleSelectExport('csv')}
+                  role="menuitem"
+                >
+                  Export as CSV
+                </button>
+                <button
+                  type="button"
+                  className="export-dropdown-item"
+                  onClick={() => handleSelectExport('json')}
+                  role="menuitem"
+                >
+                  Export as JSON
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            onClick={onOpenImportModal}
+            title="Import transactions from CSV"
+          >
+            <Upload size={16} />
+            <span>Import</span>
+          </button>
 
           <button
             className="btn-icon"
