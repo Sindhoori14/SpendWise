@@ -83,6 +83,22 @@ export default function App() {
   // Toast notifications
   const [toast, setToast] = useState(null);
 
+  // Dark mode theme state persisted in localStorage
+  const [theme, setTheme] = useState(() => {
+    const saved = localStorage.getItem('spendwise-theme');
+    if (saved === 'dark' || saved === 'light') return saved;
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('spendwise-theme', theme);
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
   // In-flight request cancellation and ordering guards
   const dashboardAbortRef = useRef(null);
   const dashboardRequestIdRef = useRef(0);
@@ -528,6 +544,8 @@ export default function App() {
         onExport={handleExport}
         onRefresh={handleRefresh}
         isRefreshing={isRefreshing}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
       <main className="main-content">

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Wallet, Plus, RefreshCw, Download, Upload, ChevronDown, Repeat } from 'lucide-react';
+import { Wallet, Plus, RefreshCw, Download, Upload, ChevronDown, Repeat, Sun, Moon } from 'lucide-react';
 
 export default function Header({
   onOpenAddModal,
@@ -8,6 +8,8 @@ export default function Header({
   onExport,
   onRefresh,
   isRefreshing,
+  theme = 'light',
+  onToggleTheme,
 }) {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const dropdownRef = useRef(null);
@@ -98,6 +100,15 @@ export default function Header({
           >
             <Repeat size={16} />
             <span>Recurring</span>
+          </button>
+
+          <button
+            className="btn-icon"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
 
           <button
