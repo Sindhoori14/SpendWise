@@ -120,3 +120,30 @@ export async function deleteBudget(id) {
   });
   return handleResponse(response);
 }
+
+export async function downloadTransactionsExport(format = 'csv') {
+  const url = `${API_BASE_URL}/transactions/export?format=${encodeURIComponent(format)}`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Export failed (HTTP ${response.status})`);
+  }
+  const blob = await response.blob();
+  const downloadUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = downloadUrl;
+  link.download = `spendwise_transactions.${format === 'json' ? 'json' : 'csv'}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(downloadUrl);
+}
+
+export async function importTransactionsCsv(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+  const response = await fetch(`${API_BASE_URL}/transactions/import`, {
+    method: 'POST',
+    body: formData,
+  });
+  return handleResponse(response);
+}

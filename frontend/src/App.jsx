@@ -8,6 +8,7 @@ import TransactionList from './components/TransactionList';
 import TransactionModal from './components/TransactionModal';
 import DeleteModal from './components/DeleteModal';
 import BudgetModal from './components/BudgetModal';
+import ImportModal from './components/ImportModal';
 import Toast from './components/Toast';
 import {
   fetchSummary,
@@ -21,6 +22,7 @@ import {
   createBudget,
   updateBudget,
   deleteBudget,
+  downloadTransactionsExport,
 } from './api';
 import { formatCurrency } from './utils/formatters';
 import { AlertCircle, RefreshCw } from 'lucide-react';
@@ -59,6 +61,7 @@ export default function App() {
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState(null);
   const [deletingTransaction, setDeletingTransaction] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -379,6 +382,29 @@ export default function App() {
     }
   };
 
+  // Export transactions as CSV or JSON
+  const handleExport = async (format) => {
+    try {
+      await downloadTransactionsExport(format);
+      showToast(`Exported transactions as ${format.toUpperCase()}`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to export transactions', 'error');
+    }
+  };
+
+  // Refresh dashboard after CSV import
+  const handleImportComplete = async (result) => {
+    await Promise.all([
+      loadDashboardData(),
+      loadTransactions({
+        search: debouncedSearch,
+        type: selectedType,
+        category: selectedCategory,
+      }),
+    ]);
+    showToast(`Imported ${result.imported_count} transaction(s)`, 'success');
+  };
+
   return (
     <div className="app-layout">
       {/* Toast Notification */}
@@ -387,6 +413,8 @@ export default function App() {
       {/* Header */}
       <Header
         onOpenAddModal={handleOpenAddModal}
+        onOpenImportModal={() => setIsImportModalOpen(true)}
+        onExport={handleExport}
         onRefresh={handleRefresh}
         isRefreshing={isRefreshing}
       />
@@ -506,6 +534,13 @@ export default function App() {
         onDeleteBudget={handleDeleteBudget}
         selectedMonthYear={budgetMonthYear}
         onMonthYearChange={(month) => setBudgetMonthYear(month)}
+      />
+
+      {/* CSV Import Modal */}
+      <ImportModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        onImportComplete={handleImportComplete}
       />
 
       {/* Footer */}
