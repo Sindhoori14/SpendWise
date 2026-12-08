@@ -558,3 +558,40 @@ def delete_budget(db: Session, budget_id: int) -> bool:
     db.delete(db_budget)
     _commit_with_rollback(db)
     return True
+
+
+def get_monthly_trends(db: Session, months: int = 6) -> List[Dict[str, Any]]:
+    """Aggregate monthly total income, total expenses, and net savings grouped by YYYY-MM."""
+    if isinstance(months, bool) or not isinstance(months, int) or months < 1 or months > 60:
+        raise ValueError("months must be an integer between 1 and 60")
+
+    month_expr = func.substr(Transaction.date, 1, 7)
+    rows = (
+        db.query(
+            month_expr.label("month"),
+            func.coalesce(
+                func.sum(case((Transaction.type == "income", Transaction.amount), else_=0.0)),
+                0.0,
+            ).label("total_income"),
+            func.coalesce(
+                func.sum(case((Transaction.type == "expense", Transaction.amount), else_=0.0)),
+                0.0,
+            ).label("total_expenses"),
+        )
+        .group_by(month_expr)
+        .order_by(month_expr.desc())
+        .limit(months)
+        .all()
+    )
+
+    result = []
+    for row in reversed(rows):
+        total_income = round(float(row.total_income or 0.0), 2)
+        total_expenses = round(float(row.total_expenses or 0.0), 2)
+        result.append({
+            "month": row.month,
+            "total_income": total_income,
+            "total_expenses": total_expenses,
+            "net_savings": round(total_income - total_expenses, 2),
+        })
+    return result
