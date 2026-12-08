@@ -188,6 +188,10 @@ cd d:\SpendWise
 | `PUT` | `/api/transactions/{id}` | Update an existing transaction |
 | `DELETE` | `/api/transactions/{id}` | Delete a transaction by ID |
 | `GET` | `/api/categories` | Retrieve standard and used categories |
+| `GET` | `/api/budgets` | List monthly category budgets with spending utilization |
+| `POST` | `/api/budgets` | Create a monthly category budget limit |
+| `PUT` | `/api/budgets/{id}` | Update a monthly category budget limit |
+| `DELETE` | `/api/budgets/{id}` | Delete a monthly category budget |
 
 ---
 

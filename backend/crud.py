@@ -4,24 +4,30 @@ from sqlalchemy.exc import SQLAlchemyError
 from typing import Optional, List, Dict, Any, Tuple
 
 try:
-    from backend.models import Transaction
+    from backend.models import Transaction, Budget
     from backend.schemas import (
         TransactionCreate,
         TransactionUpdate,
+        BudgetCreate,
+        BudgetUpdate,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
         validate_and_round_amount,
         validate_date_range,
+        validate_month_year,
     )
 except ImportError:
-    from models import Transaction
+    from models import Transaction, Budget
     from schemas import (
         TransactionCreate,
         TransactionUpdate,
+        BudgetCreate,
+        BudgetUpdate,
         DEFAULT_PAGE_LIMIT,
         MAX_PAGE_LIMIT,
         validate_and_round_amount,
         validate_date_range,
+        validate_month_year,
     )
 
 
@@ -403,3 +409,152 @@ def get_categories(db: Session) -> List[str]:
             _resolve_category_label(raw_category, custom_labels)
 
     return list(DEFAULT_CATEGORIES) + sorted(custom_labels.values(), key=str.lower)
+
+
+def _canonicalize_budget_category(raw_category: str) -> str:
+    """Return canonical category casing for default categories, or trimmed input."""
+    cleaned = raw_category.strip()
+    return DEFAULT_CATEGORY_MAP.get(cleaned.lower(), cleaned)
+
+
+def _compute_spent_by_month_category(
+    db: Session,
+    month_years: List[str],
+) -> Dict[Tuple[str, str], float]:
+    """Batch-aggregate expense totals keyed by (month_year, lower_category)."""
+    if not month_years:
+        return {}
+    month_expr = func.substr(Transaction.date, 1, 7)
+    cat_expr = func.lower(func.trim(Transaction.category))
+    rows = (
+        db.query(
+            month_expr.label("month_year"),
+            cat_expr.label("cat_key"),
+            func.coalesce(func.sum(Transaction.amount), 0.0).label("spent"),
+        )
+        .filter(
+            Transaction.type == "expense",
+            month_expr.in_(set(month_years)),
+        )
+        .group_by(month_expr, cat_expr)
+        .all()
+    )
+    return {
+        (row.month_year, row.cat_key): round(float(row.spent or 0.0), 2)
+        for row in rows
+        if row.month_year and row.cat_key
+    }
+
+
+def _format_budget_response(
+    budget: Budget,
+    spent_map: Dict[Tuple[str, str], float],
+) -> Dict[str, Any]:
+    spent = spent_map.get((budget.month_year, budget.category.strip().lower()), 0.0)
+    limit_val = round(float(budget.monthly_limit), 2)
+    remaining = round(limit_val - spent, 2)
+    utilization_percentage = round((spent / limit_val) * 100, 1) if limit_val > 0 else 0.0
+    return {
+        "id": budget.id,
+        "category": budget.category,
+        "monthly_limit": limit_val,
+        "month_year": budget.month_year,
+        "created_at": budget.created_at,
+        "spent": spent,
+        "remaining": remaining,
+        "utilization_percentage": utilization_percentage,
+    }
+
+
+def get_budgets(db: Session, month_year: Optional[str] = None) -> List[Dict[str, Any]]:
+    query = db.query(Budget)
+    if month_year is not None:
+        clean_month = validate_month_year(month_year)
+        query = query.filter(Budget.month_year == clean_month)
+
+    budgets = query.order_by(Budget.month_year.desc(), Budget.category.asc()).all()
+    spent_map = _compute_spent_by_month_category(db, [b.month_year for b in budgets])
+    return [_format_budget_response(b, spent_map) for b in budgets]
+
+
+def get_budget(db: Session, budget_id: int) -> Optional[Budget]:
+    return db.query(Budget).filter(Budget.id == budget_id).first()
+
+
+def create_budget(db: Session, budget: BudgetCreate) -> Dict[str, Any]:
+    data = budget.model_dump()
+    data["category"] = _canonicalize_budget_category(data["category"])
+    data["monthly_limit"] = validate_and_round_amount(float(data["monthly_limit"]))
+
+    existing = (
+        db.query(Budget)
+        .filter(
+            func.lower(func.trim(Budget.category)) == data["category"].lower(),
+            Budget.month_year == data["month_year"],
+        )
+        .first()
+    )
+    if existing:
+        raise ValueError(
+            f"Budget for '{data['category']}' in {data['month_year']} already exists"
+        )
+
+    db_budget = Budget(**data)
+    db.add(db_budget)
+    _commit_with_rollback(db)
+    db.refresh(db_budget)
+
+    spent_map = _compute_spent_by_month_category(db, [db_budget.month_year])
+    return _format_budget_response(db_budget, spent_map)
+
+
+def update_budget(
+    db: Session,
+    budget_id: int,
+    budget_update: BudgetUpdate,
+) -> Optional[Dict[str, Any]]:
+    db_budget = get_budget(db, budget_id)
+    if not db_budget:
+        return None
+
+    update_data = budget_update.model_dump(exclude_unset=True)
+    if "category" in update_data and update_data["category"] is not None:
+        update_data["category"] = _canonicalize_budget_category(update_data["category"])
+    if "monthly_limit" in update_data and update_data["monthly_limit"] is not None:
+        update_data["monthly_limit"] = validate_and_round_amount(float(update_data["monthly_limit"]))
+
+    target_category = update_data.get("category", db_budget.category)
+    target_month = update_data.get("month_year", db_budget.month_year)
+    conflict = (
+        db.query(Budget)
+        .filter(
+            Budget.id != budget_id,
+            func.lower(func.trim(Budget.category)) == target_category.lower(),
+            Budget.month_year == target_month,
+        )
+        .first()
+    )
+    if conflict:
+        raise ValueError(
+            f"Budget for '{target_category}' in {target_month} already exists"
+        )
+
+    for field, value in update_data.items():
+        if value is not None:
+            setattr(db_budget, field, value)
+
+    _commit_with_rollback(db)
+    db.refresh(db_budget)
+
+    spent_map = _compute_spent_by_month_category(db, [db_budget.month_year])
+    return _format_budget_response(db_budget, spent_map)
+
+
+def delete_budget(db: Session, budget_id: int) -> bool:
+    db_budget = get_budget(db, budget_id)
+    if not db_budget:
+        return False
+
+    db.delete(db_budget)
+    _commit_with_rollback(db)
+    return True
