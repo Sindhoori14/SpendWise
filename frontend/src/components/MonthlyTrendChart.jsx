@@ -40,7 +40,11 @@ function CustomTrendTooltip({ active, payload, label }) {
   );
 }
 
-export default function MonthlyTrendChart({ trends = [] }) {
+export default function MonthlyTrendChart({
+  trends = [],
+  months = 6,
+  onMonthsChange,
+}) {
   const [chartType, setChartType] = useState('bar'); // 'bar' or 'area'
 
   const hasData = Array.isArray(trends) && trends.length > 0;
@@ -59,26 +63,43 @@ export default function MonthlyTrendChart({ trends = [] }) {
           <p className="chart-subtitle">Income vs. expenses across recent months</p>
         </div>
 
-        {hasData && (
-          <div className="chart-type-toggle">
-            <button
-              className={`toggle-btn ${chartType === 'bar' ? 'active' : ''}`}
-              onClick={() => setChartType('bar')}
-              title="Bar comparison view"
-            >
-              <BarChart3 size={16} />
-              <span>Bar</span>
-            </button>
-            <button
-              className={`toggle-btn ${chartType === 'area' ? 'active' : ''}`}
-              onClick={() => setChartType('area')}
-              title="Area trend view"
-            >
-              <TrendingUp size={16} />
-              <span>Area</span>
-            </button>
-          </div>
-        )}
+        <div className="chart-header-actions">
+          {onMonthsChange && (
+            <div className="chart-type-toggle" role="group" aria-label="Trend time range">
+              {[3, 6, 12].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`toggle-btn ${months === m ? 'active' : ''}`}
+                  onClick={() => onMonthsChange(m)}
+                >
+                  {m}M
+                </button>
+              ))}
+            </div>
+          )}
+
+          {hasData && (
+            <div className="chart-type-toggle">
+              <button
+                className={`toggle-btn ${chartType === 'bar' ? 'active' : ''}`}
+                onClick={() => setChartType('bar')}
+                title="Bar comparison view"
+              >
+                <BarChart3 size={16} />
+                <span>Bar</span>
+              </button>
+              <button
+                className={`toggle-btn ${chartType === 'area' ? 'active' : ''}`}
+                onClick={() => setChartType('area')}
+                title="Area trend view"
+              >
+                <TrendingUp size={16} />
+                <span>Area</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="chart-card-content">

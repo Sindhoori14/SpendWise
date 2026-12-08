@@ -75,6 +75,7 @@ function getCurrentMonthYear() {
 export default function App() {
   const [summary, setSummary] = useState(null);
   const [trends, setTrends] = useState([]);
+  const [trendMonths, setTrendMonths] = useState(6);
   const [activeChartTab, setActiveChartTab] = useState('category');
   const [transactions, setTransactions] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -183,7 +184,7 @@ export default function App() {
         fetchSummary({ startDate: appliedStartDate, endDate: appliedEndDate, signal: controller.signal }),
         fetchCategories({ signal: controller.signal }),
         fetchBudgets({ monthYear: budgetMonthYear, signal: controller.signal }),
-        fetchTrends({ months: 6, signal: controller.signal }),
+        fetchTrends({ months: trendMonths, signal: controller.signal }),
         fetchRecurring({ signal: controller.signal }),
       ]);
       if (requestId !== dashboardRequestIdRef.current || controller.signal.aborted) {
@@ -217,7 +218,7 @@ export default function App() {
         setInitialDashboardLoading(false);
       }
     }
-  }, [budgetMonthYear, appliedStartDate, appliedEndDate]);
+  }, [budgetMonthYear, trendMonths, startDate, endDate]);
 
   // Load transactions based on provided filters
   const loadTransactions = useCallback(async ({
@@ -714,7 +715,11 @@ export default function App() {
                   endDate={appliedEndDate}
                 />
               ) : (
-                <MonthlyTrendChart trends={trends} />
+                <MonthlyTrendChart
+                  trends={trends}
+                  months={trendMonths}
+                  onMonthsChange={(m) => setTrendMonths(m)}
+                />
               )}
             </div>
 
